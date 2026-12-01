@@ -1,0 +1,83 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: |
+            server/go.sum
+            cli/go.sum
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build sidecar, CLI and bundled resources
+        shell: bash
+        run: bash scripts/prebuild.sh x86_64-pc-windows-msvc
+
+      - name: Build desktop app
+        shell: bash
+        run: cargo tauri build --target x86_64-pc-windows-msvc --no-bundle
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rel = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+          $ver = (node -p "require('./package.json').version").Trim()
+          $stage = "out/miaoju-windows-x64-$ver"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          foreach ($f in 'miaoju.exe','sidecar.exe','miaoju-cli.exe') {
+            if (-not (Test-Path "$rel/$f")) { throw "缺少构建产物 $rel/$f" }
+            Copy-Item "$rel/$f" $stage
+          }
+          Copy-Item 'src-tauri/resources/python' "$stage/python" -Recurse
+          Copy-Item 'src-tauri/resources/cli-skill' "$stage/cli-skill" -Recurse
+          Copy-Item 'packaging/首次打开说明-Windows.txt' "$stage/首次打开说明.txt"
+          Compress-Archive -Path "$stage/*" -DestinationPath "out/miaoju-windows-x64-$ver.zip" -Force
+          Write-Output "已生成 out/miaoju-windows-x64-$ver.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yimu-windows-x64
+          path: out/*.zip
+          if-no-files-found: error

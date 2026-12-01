@@ -1,0 +1,40 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
+
+# Go
+server/bin/
+
+# 本地数据与打包产物
+/out/
+# 本地调试工具与构建备份
+server/model-manager.exe
+web/dist.previous-*/
+.git-upstream-backup/
+# 棘轮：.claude/ 下只放行闸配置和 skill，其余仍忽略
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+.superpowers/
+.worktrees/
+
+# 内置 Python（scripts/fetch-python.sh 生成）
+src-tauri/resources/python/*
+!src-tauri/resources/python/README.md
+src-tauri/resources/cli-skill/
+
+# AI 角色库数据包不随开源仓库分发（见 seed/README.md）
+seed/seedance_characters.jsonl
+server/internal/aicharacters/seeddata/*.jsonl
+server/internal/aicharacters/images/*.webp
+# 棘轮 Ratchet 运行状态与证据（不入库）
+.ratchet/state/
+.ratchet/evidence/
+.claude/worktrees/
+.claude/settings.local.json

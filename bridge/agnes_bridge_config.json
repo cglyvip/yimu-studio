@@ -1,0 +1,27 @@
+{
+  "port": 8765,
+  "gateways": [
+    {
+      "id": "agnes-cn",
+      "name": "Agnes 国内版",
+      "base_url": "https://api.agnes-ai.cn",
+      "api_keys": [
+        "sk-aQdOuidqzXpW8WZuEfpn3EFg7tHV0fLZxEJJVHV357lqzO48",
+        "sk-Gy7LgM9aFDj1wl7MubbPpF5kvFK9EtC3zydn7dXzJIn7gD2g",
+        "sk-8Uzalbhj0OmFcB8UdAct22p6iKhJYKMv4YT9HjLUFDdi6GGF",
+        "sk-272JaHkG7yzpdri6JNs0YxCarddX88EDTI2fdks6BtxQb8YX",
+        "sk-VTZgLGLDK8jodF7jjFbvqQwwvqPGW8gl5dAoRzM7t6ApjGIH",
+        "sk-bT06Dt6ay6UaS6sEzYTBmD9RmbDwiucz9DaytFc3e6lxdY24",
+        "sk-BKuOxK3WDmT3o1EoaekORkUDT33A0KPRt7ZIMmbxpchdEZOZ",
+        "sk-x91KKus7z3LmkeipZzjoMuH2zRXt5wkm44zXuLD3VhKZl3p9",
+        "sk-j65V1DKmdybg8OpLThgXiNQeQ1BZWoueM6SC5KLqn6c3llmo"
+      ]
+    }
+  ],
+  "models": [
+    {"id": "agnes-text", "type": "text", "name": "Agnes 文本", "gateway": "agnes-cn", "upstream_model": "agnes-3.0-flash", "path": "/v1/chat/completions"},
+    {"id": "agnes-image", "type": "image", "name": "Agnes 生图", "gateway": "agnes-cn", "upstream_model": "agnes-image-2.1-flash", "path": "/v1/images/generations"},
+    {"id": "agnes-video", "type": "video", "name": "Agnes 生视频", "gateway": "agnes-cn", "upstream_model": "agnes-video-2.5-flash", "path": "/v1/videos"}
+  ],
+  "default_image_size": "2K"
+}
