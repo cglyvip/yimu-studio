@@ -28,7 +28,7 @@ type modelConnResult struct {
 	Message string `json:"message"`
 }
 
-type connGroupKey struct{ baseURL, apiKey string }
+type connGroupKey struct{ baseURL, apiKey, catalogPath string }
 
 // testConnection 逐个解析每个模型的上游，按 (地址, Key) 分组，每组只 GET 一次 /v1/models，
 // 再按模型 ID 是否在返回列表里判定。不发任何计费的生成请求。
@@ -56,7 +56,10 @@ func (h *modelSettingsHandler) testConnection(w nethttp.ResponseWriter, r *netht
 			results[i].Message = "未配置上游地址或 API Key"
 			continue
 		}
-		k := connGroupKey{base, key}
+		k := connGroupKey{base, key, m.ConnectionCatalogPath}
+		if m.ConnectionID != "" && k.catalogPath == "" {
+			k.catalogPath = "/v1/models"
+		}
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
@@ -71,7 +74,18 @@ func (h *modelSettingsHandler) testConnection(w nethttp.ResponseWriter, r *netht
 		go func(k connGroupKey, idxs []int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			ids, errMsg := fetchUpstreamModelIDs(r.Context(), k.baseURL, k.apiKey)
+			var ids map[string]bool
+			var errMsg string
+			if k.catalogPath == "" {
+				ids, errMsg = fetchUpstreamModelIDs(r.Context(), k.baseURL, k.apiKey)
+			} else if found, ok := fetchConnectionCatalogForCredential(r.Context(), models.ConnectionCredential{BaseURL: k.baseURL, APIKey: k.apiKey, CatalogPath: k.catalogPath}); ok {
+				ids = make(map[string]bool, len(found))
+				for _, id := range found {
+					ids[id] = true
+				}
+			} else {
+				errMsg = "获取模型目录失败，请检查 API 连接"
+			}
 			for _, i := range idxs {
 				switch {
 				case errMsg != "":

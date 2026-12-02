@@ -32,10 +32,39 @@ describe('modelForm', () => {
     const v = { ...modelToForm(base), sortOrder: null, concurrency: null, canvasMaxRetries: null, canvasRetryIntervalSec: null } as unknown as ReturnType<typeof modelToForm>;
     expect(formToPatch(base, v)).toEqual({});
   });
-  it('filterModels 按类型和关键字（名称或 modelId）筛选', () => {
-    const list = [base, { ...base, id: 2, type: 'video', name: '转高清', modelId: 'task-up' }];
+  it('filterModels 按类型、名称、本地或上游 modelId 筛选', () => {
+    const list: ModelView[] = [base, { ...base, id: 2, type: 'video', name: '转高清', modelId: 'task-up', upstreamModelId: 'vendor/upscale' }];
     expect(filterModels(list, 'video', '').map((m) => m.id)).toEqual([2]);
     expect(filterModels(list, 'all', 'TASK').map((m) => m.id)).toEqual([2]);
+    expect(filterModels(list, 'video', 'VENDOR').map((m) => m.id)).toEqual([2]);
+  });
+
+  it('绑定、换绑及切回全局只发送改动的连接字段', () => {
+    const bound = { ...base, connectionId: 'account-a' };
+    const form = modelToForm(bound);
+    expect(form).toMatchObject({ upstreamMode: 'connection', connectionId: 'account-a' });
+    expect(formToPatch(bound, form)).toEqual({});
+    expect(formToPatch(bound, { ...form, connectionId: 'account-b' })).toEqual({ connectionId: 'account-b' });
+    expect(formToPatch(bound, { ...form, upstreamMode: 'global' })).toEqual({ connectionId: null });
+    expect(formToPatch(base, form)).toEqual({ connectionId: 'account-a' });
+  });
+
+  it('从绑定切换到独立上游时同时解除绑定', () => {
+    const bound = { ...base, connectionId: 'account-a' };
+    const form = modelToForm(bound);
+    expect(formToPatch(bound, {
+      ...form, upstreamMode: 'custom', upstreamBaseUrl: 'https://u.example.com', upstreamApiKey: 'fixture-only',
+    })).toEqual({ connectionId: null, upstream: { baseUrl: 'https://u.example.com', apiKey: 'fixture-only' } });
+  });
+
+  it('自定义模型改上游 ID 与协议时保留本地 ID，参数定义覆盖旧默认值', () => {
+    const custom: ModelView = { ...base, source: 'user', upstreamModelId: 'vendor/old' };
+    const form = modelToForm(custom);
+    expect(formToPatch(custom, form)).toEqual({});
+    expect(formToPatch(custom, {
+      ...form, upstreamModelId: ' vendor/new ', basePath: '/v1/new-images',
+      requestTemplate: '{"model":"vendor/new"}', pollingTemplate: 'null', uiSchema: 'null', uiDefaults: { ratio: '16:9' },
+    })).toEqual({ upstreamModelId: 'vendor/new', basePath: '/v1/new-images', requestTemplate: { model: 'vendor/new' }, uiSchema: null });
   });
 
   describe('独立上游', () => {

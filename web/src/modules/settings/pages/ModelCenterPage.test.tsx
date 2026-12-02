@@ -5,16 +5,30 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { App as AntApp } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const mocks = vi.hoisted(() => ({ models: [] as any[], create: vi.fn(), patch: vi.fn(), testConn: vi.fn(), signupUrl: undefined as string | undefined, open: vi.fn(async (_u: string) => {}) }));
+const mocks = vi.hoisted(() => ({
+  models: [] as any[], connections: [] as any[],
+  create: vi.fn(), patch: vi.fn(), testConn: vi.fn(),
+  saveAgnes: vi.fn(), createConnection: vi.fn(), updateConnection: vi.fn(), deleteConnection: vi.fn(), catalog: vi.fn(),
+  signupUrl: undefined as string | undefined, open: vi.fn(async (_u: string) => {}),
+}));
+
+beforeEach(() => { mocks.connections = []; });
 
 vi.mock('@/shared/openExternal', () => ({ openExternal: (u: string) => mocks.open(u) }));
 
 vi.mock('../api', async (orig) => ({
   ...(await orig<typeof import('../api')>()),
   getGeneral: async () => ({
+    agnesPricingUrls: { cn: 'https://cn.example.test/pricing', international: 'https://intl.example.test/pricing' },
     version: '0.1.0', dataDir: '/data', baseDomain: 'http://gw:3000', baseDomainModified: false, apiKeySet: true, apiKeyMasked: 'sk-••••••••WXYZ', signupUrl: mocks.signupUrl,
   }),
   listModels: async () => mocks.models,
+  listConnections: async () => mocks.connections,
+  createConnection: (input: unknown) => mocks.createConnection(input),
+  updateConnection: (id: string, input: unknown) => mocks.updateConnection(id, input),
+  deleteConnection: (id: string) => mocks.deleteConnection(id),
+  saveAgnesConnection: (input: unknown) => mocks.saveAgnes(input),
+  listConnectionModels: (id: string, selection?: unknown) => selection ? mocks.catalog(id, selection) : mocks.catalog(id),
   createModel: (input: unknown) => mocks.create(input),
   patchModel: (id: number, p: unknown) => mocks.patch(id, p),
   testModelConnections: () => mocks.testConn(),
@@ -227,7 +241,7 @@ describe('ModelCenterPage 新增自定义模型', () => {
   }
 
   async function selectTemplate() {
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: '接口模板' }));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '接口协议' }));
     fireEvent.click(await screen.findByText('GPT Image 2 · gpt-image-2'));
   }
 
@@ -235,16 +249,17 @@ describe('ModelCenterPage 新增自定义模型', () => {
     renderPage();
     await openCreateForm();
     fireEvent.click(screen.getByRole('button', { name: /创建模型/ }));
-    expect(await screen.findByText('请选择接口兼容的模板')).toBeTruthy();
+    expect(await screen.findByText('请选择兼容的接口协议或模板')).toBeTruthy();
     expect(await screen.findByText('请输入显示名称')).toBeTruthy();
-    expect(await screen.findByText('请输入 Model ID')).toBeTruthy();
+    expect(await screen.findByText('请输入上游 Model ID')).toBeTruthy();
     expect(mocks.create).not.toHaveBeenCalled();
 
     await selectTemplate();
     fireEvent.change(screen.getByPlaceholderText('例如 我的图像模型'), { target: { value: '我的图像模型' } });
     fireEvent.change(screen.getByPlaceholderText('填写准确的上游模型名'), { target: { value: ' gpt-image-2 ' } });
+    fireEvent.change(screen.getByLabelText('本地 Model ID'), { target: { value: 'gpt-image-2' } });
     fireEvent.click(screen.getByRole('button', { name: /创建模型/ }));
-    expect(await screen.findByText('此 Model ID 已存在，请编辑已有模型')).toBeTruthy();
+    expect(await screen.findByText('此本地 Model ID 已存在')).toBeTruthy();
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
@@ -263,7 +278,7 @@ describe('ModelCenterPage 新增自定义模型', () => {
 
     expect(await screen.findByText('编辑：我的图像模型')).toBeTruthy();
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.create).toHaveBeenCalledWith({ templateId: 1, name: '我的图像模型', modelId: 'my-image-model' });
+    expect(mocks.create).toHaveBeenCalledWith({ templateId: 1, name: '我的图像模型', type: 'image', upstreamModelId: 'my-image-model' });
     expect(qc.getQueryData(['settings-models'])).toEqual([model(), created]);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['settings-models'] });
     const row = screen.getByText('my-image-model').closest('tr')!;
@@ -287,7 +302,7 @@ describe('ModelCenterPage 新增自定义模型', () => {
 
     expect(await screen.findByText('模型创建失败，请稍后重试')).toBeTruthy();
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.create).toHaveBeenCalledWith({ templateId: 1, name: '我的图像模型', modelId: 'my-image-model' });
+    expect(mocks.create).toHaveBeenCalledWith({ templateId: 1, name: '我的图像模型', type: 'image', upstreamModelId: 'my-image-model' });
     expect(screen.getByText('新增自定义模型')).toBeTruthy();
     expect(screen.getByText('GPT Image 2 · gpt-image-2', { selector: '.ant-select-selection-item' })).toBeTruthy();
     expect((screen.getByPlaceholderText('例如 我的图像模型') as HTMLInputElement).value).toBe('我的图像模型');
@@ -295,6 +310,97 @@ describe('ModelCenterPage 新增自定义模型', () => {
     expect(screen.queryByText('编辑：我的图像模型')).toBeNull();
     expect(qc.getQueryData(['settings-models'])).toEqual([model()]);
   });
+});
+
+describe('ModelCenterPage API 连接', () => {
+  const connection = { id: 'account-a', name: '测试连接 A', baseURL: 'https://u.example.com', apiKeyMasked: '••••1234', catalogPath: '/v1/models' };
+
+  beforeEach(() => {
+    mocks.models = [model()];
+    mocks.connections = [connection];
+    for (const fn of [mocks.catalog, mocks.create, mocks.createConnection, mocks.updateConnection, mocks.deleteConnection, mocks.patch]) fn.mockReset();
+  });
+
+  async function choose(label: string, value: string) {
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: label }));
+    fireEvent.click(await screen.findByText(value, { selector: '.ant-select-item-option-content' }));
+  }
+
+  it('编辑旧连接只显示遮罩，保留 Key 时不发送密钥；删除被使用的连接给出解除绑定提示', async () => {
+    mocks.updateConnection.mockImplementation(async (_id, data) => {
+      const saved = { ...connection, ...data };
+      mocks.connections = [saved];
+      return saved;
+    });
+    mocks.deleteConnection.mockRejectedValue(new SettingsApiError(409, '此连接正在被模型使用'));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '编辑连接' }));
+    expect(await screen.findByText('已保存 1 个 Key · ••••1234', { exact: false }).catch(() => screen.getByText(/已保存 1 个 Key/))).toBeTruthy();
+    expect(screen.queryByLabelText('连接 API Key')).toBeNull();
+    fireEvent.change(screen.getByLabelText('连接名称'), { target: { value: '改名后的连接' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存连接' }));
+    await screen.findByText('改名后的连接');
+    expect(mocks.updateConnection).toHaveBeenCalledWith(connection.id, {
+      name: '改名后的连接', endpoints: [{ baseURL: connection.baseURL, catalogPath: connection.catalogPath }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: '删除连接' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^删\s*除$/ }));
+    expect(await screen.findByText('此连接正在被模型使用，请先在模型中更换或解除绑定。')).toBeTruthy();
+    expect(mocks.deleteConnection).toHaveBeenCalledWith(connection.id);
+  });
+
+  it('目录读取失败后仍可使用预选连接手动添加模型', async () => {
+    mocks.catalog.mockRejectedValue(new SettingsApiError(502, '目录不可用'));
+    mocks.create.mockResolvedValue(model({ id: 2, source: 'user', name: '手动添加', connectionId: connection.id, upstreamModelId: 'vendor/manual' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '从目录导入' }));
+    expect(await screen.findByText('读取模型目录失败')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '手动添加模型' }));
+    await choose('接口协议', 'OpenAI 兼容 · 图片生成');
+    fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: '手动添加' } });
+    fireEvent.change(screen.getByLabelText('上游 Model ID'), { target: { value: 'vendor/manual' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建模型' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith({
+      name: '手动添加', type: 'image', connectionId: connection.id, upstreamModelId: 'vendor/manual',
+    }));
+    expect(mocks.catalog).toHaveBeenCalledWith(connection.id);
+  });
+
+  it('目录批量导入逐行选择类型和协议，失败时只重试失败项', async () => {
+    mocks.catalog.mockResolvedValue(['vendor/image', 'vendor/video']);
+    mocks.models.push(model({ id: 3, type: 'video', name: '视频模板', modelId: 'video-template' }));
+    mocks.create
+      .mockResolvedValueOnce(model({ id: 4, connectionId: connection.id, upstreamModelId: 'vendor/image' }))
+      .mockRejectedValueOnce(new SettingsApiError(502, '模型导入失败'))
+      .mockResolvedValueOnce(model({ id: 5, type: 'video', connectionId: connection.id, upstreamModelId: 'vendor/video' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '从目录导入' }));
+    await screen.findByRole('combobox', { name: '目录模型' });
+    await choose('目录模型', 'vendor/image');
+    fireEvent.click(await screen.findByText('vendor/video', { selector: '.ant-select-item-option-content' }));
+    fireEvent.click(screen.getByRole('button', { name: '导入所选模型' }));
+    expect((await screen.findAllByText('请选择模型类型和兼容的接口协议')).length).toBe(2);
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    const [image, video] = screen.getAllByRole('combobox', { name: '模型类型' });
+    fireEvent.mouseDown(image);
+    fireEvent.click(await screen.findByText('图片', { selector: '.ant-select-item-option-content' }));
+    fireEvent.mouseDown(video);
+    fireEvent.click(await screen.findByText('视频', { selector: '.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content' }));
+    const [imageProtocol, videoProtocol] = screen.getAllByRole('combobox', { name: '接口协议' });
+    fireEvent.mouseDown(imageProtocol);
+    fireEvent.click(await screen.findByText('OpenAI 兼容 · 图片生成', { selector: '.ant-select-item-option-content' }));
+    fireEvent.mouseDown(videoProtocol);
+    fireEvent.click(await screen.findByText('视频模板 · video-template', { selector: '.ant-select-item-option-content' }));
+    fireEvent.click(screen.getByRole('button', { name: '导入所选模型' }));
+    expect(await screen.findByText('模型导入失败')).toBeTruthy();
+    const imageInput = { name: 'vendor/image', upstreamModelId: 'vendor/image', type: 'image', connectionId: connection.id };
+    const videoInput = { name: 'vendor/video', upstreamModelId: 'vendor/video', type: 'video', connectionId: connection.id, templateId: 3 };
+    expect(mocks.create.mock.calls).toEqual([[imageInput], [videoInput]]);
+    fireEvent.click(screen.getByRole('button', { name: '导入所选模型' }));
+    expect(await screen.findByText('已导入 1 个模型')).toBeTruthy();
+    expect(mocks.create.mock.calls).toEqual([[imageInput], [videoInput], [videoInput]]);
+  }, 15_000);
 });
 
 describe('ModelCenterPage 编辑框换模型', () => {

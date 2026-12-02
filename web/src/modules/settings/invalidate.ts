@@ -27,6 +27,8 @@ export function invalidateAfterSettingsChange(qc: QueryClient): void {
 // 设置页的查询保持原来独立 client 时的行为：不重试、切回窗口不自动刷新、每次进页面都现取。
 export const SETTINGS_QUERY_KEYS: readonly string[] = [
   'settings-models',
+  'settings-connections',
+  'settings-connection-models',
   'settings-general',
   'settings-datadir',
   'settings-app-version',

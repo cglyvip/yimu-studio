@@ -22,6 +22,7 @@ func registerModelSettings(r chi.Router, d SettingsCenterDeps) {
 		return
 	}
 	h := &modelSettingsHandler{d: d}
+	registerConnectionRoutes(r, h)
 	r.Get("/models", h.list)
 	r.Post("/models", h.create)
 	r.Patch("/models/{id}", h.patch)
@@ -38,6 +39,9 @@ type settingsModelView struct {
 	Type             string            `json:"type"`
 	Name             string            `json:"name"`
 	ModelID          string            `json:"modelId"`
+	ConnectionID     string            `json:"connectionId,omitempty"`
+	ConnectionPreset string            `json:"connectionPreset,omitempty"`
+	UpstreamModelID  string            `json:"upstreamModelId,omitempty"`
 	Enabled          bool              `json:"enabled"`
 	Hidden           bool              `json:"hidden"`
 	SortOrder        int               `json:"sortOrder"`
@@ -85,7 +89,8 @@ func toModelView(m models.ModelConfig, modified []string, refs []string) setting
 		RequestTemplate: nonEmptyRaw(m.RequestTemplate), PollingTemplate: nonEmptyRaw(m.PollingTemplate),
 		UISchema: nonEmptyRaw(m.UISchema), GenControl: nonEmptyRaw(m.GenControlRaw),
 		ModifiedFields: modified, References: refs,
-		Upstream: toUpstreamView(m),
+		Upstream: toUpstreamView(m), ConnectionID: m.ConnectionID, UpstreamModelID: m.UpstreamModelID,
+		ConnectionPreset: m.ConnectionPreset,
 	}
 }
 
@@ -174,17 +179,16 @@ func (h *modelSettingsHandler) one(r *nethttp.Request, id int64) (settingsModelV
 
 func (h *modelSettingsHandler) create(w nethttp.ResponseWriter, r *nethttp.Request) {
 	var body struct {
-		TemplateID int64  `json:"templateId"`
-		Name       string `json:"name"`
-		ModelID    string `json:"modelId"`
+		TemplateID      int64  `json:"templateId"`
+		Name            string `json:"name"`
+		Type            string `json:"type"`
+		ModelID         string `json:"modelId"`
+		ConnectionID    string `json:"connectionId"`
+		UpstreamModelID string `json:"upstreamModelId"`
+		customModelProtocol
 	}
 	if err := scDecodeStrict(w, r, &body); err != nil {
 		scWriteError(w, err)
-		return
-	}
-	body.ModelID = strings.TrimSpace(body.ModelID)
-	if body.TemplateID <= 0 || body.ModelID == "" || len(body.ModelID) > 256 || strings.ContainsAny(body.ModelID, " \t\r\n{}") {
-		scWriteError(w, scValidation("modelId", "请选择模板，并填写有效的模型标识（最多 256 字节，不含空白或花括号）"))
 		return
 	}
 	p := ModelPatch{Name: &body.Name}
@@ -192,32 +196,70 @@ func (h *modelSettingsHandler) create(w nethttp.ResponseWriter, r *nethttp.Reque
 		scWriteError(w, err)
 		return
 	}
-	template, err := h.d.Models.GetByID(body.TemplateID)
+	localID := strings.TrimSpace(body.ModelID)
+	wireID := strings.TrimSpace(body.UpstreamModelID)
+	if wireID == "" {
+		wireID = localID
+	}
+	if !validCustomModelID(wireID) || (localID != "" && !validCustomModelID(localID)) {
+		scWriteError(w, scValidation("modelId", "请输入有效的模型标识（最多 256 字节，不含空白或花括号）"))
+		return
+	}
+	if localID == "" {
+		var err error
+		localID, err = newCustomModelID()
+		if err != nil {
+			scWriteError(w, err)
+			return
+		}
+	}
+	if err := h.validateConnectionID(body.ConnectionID); err != nil {
+		scWriteError(w, err)
+		return
+	}
+	var m models.ModelConfig
+	var err error
+	if body.TemplateID > 0 {
+		var template *models.ModelConfig
+		template, err = h.d.Models.GetByID(body.TemplateID)
+		if err == nil {
+			m = *template
+			if body.Type != "" && body.Type != m.Type {
+				scWriteError(w, scValidation("type", "模板与模型类型不一致"))
+				return
+			}
+			if len(body.RequestTemplate) == 0 {
+				m.RequestTemplate, err = cloneRequestTemplate(template.RequestTemplate, template.WireModelID(), wireID)
+			}
+		}
+	} else {
+		m, err = defaultCustomModel(body.Type, wireID)
+	}
 	if err != nil {
 		scWriteError(w, err)
 		return
 	}
-	if _, err := h.d.Models.GetByModelID(body.ModelID); err == nil {
-		scWriteError(w, scValidation("modelId", "模型标识已存在"))
-		return
-	} else if !errors.Is(err, models.ErrNotFound) {
+	if err := body.customModelProtocol.apply(&m); err != nil {
 		scWriteError(w, err)
 		return
 	}
-	raw, err := cloneRequestTemplate(template.RequestTemplate, template.ModelID, body.ModelID)
-	if err != nil {
-		scWriteError(w, err)
+	if m.BasePath == "" || (body.TemplateID <= 0 && m.Type == "video" && len(body.customModelProtocol.RequestTemplate) == 0) {
+		scWriteError(w, scValidation("basePath", "视频模型需要选择模板，或填写请求路径和请求模板"))
 		return
 	}
-	m := *template
-	m.ID, m.Name, m.ModelID, m.UserCreated = 0, *p.Name, body.ModelID, true
+	m.ID, m.Name, m.ModelID, m.UserCreated = 0, *p.Name, localID, true
 	m.Enabled, m.Hidden = true, false
-	m.RequestTemplate = raw
+	m.ConnectionID, m.UpstreamModelID = body.ConnectionID, wireID
+	m.ConnectionBaseURL, m.ConnectionAPIKey, m.ConnectionCatalogPath = "", "", ""
 	m.UpstreamBaseURL, m.UpstreamAPIKey = "", ""
 	m.AdminNote, m.PriceNote, m.BillingConfigRaw = "", "", nil
+	if err := h.validateAgnesProtocol(m); err != nil {
+		scWriteError(w, err)
+		return
+	}
 	created, err := h.d.Models.Create(m)
 	if err != nil {
-		if _, lookupErr := h.d.Models.GetByModelID(body.ModelID); lookupErr == nil {
+		if _, lookupErr := h.d.Models.GetByModelID(localID); lookupErr == nil {
 			err = scValidation("modelId", "模型标识已存在")
 		}
 		scWriteError(w, err)
@@ -294,7 +336,17 @@ func (h *modelSettingsHandler) patch(w nethttp.ResponseWriter, r *nethttp.Reques
 		scWriteError(w, err)
 		return
 	}
-	if upstream != nil && h.d.ModelUpstream == nil {
+	next, routing, err := h.prepareRoutingPatch(m, p, upstream)
+	if err != nil {
+		scWriteError(w, err)
+		return
+	}
+	// 先校验合并后的完整协议，再写入名称等其它字段，避免非法协议造成部分更新。
+	if err := h.validateAgnesProtocol(next); err != nil {
+		scWriteError(w, err)
+		return
+	}
+	if upstream != nil && routing == nil && h.d.ModelUpstream == nil {
 		scWriteError(w, scValidation("upstream", "当前版本不支持单独配置上游"))
 		return
 	}
@@ -315,7 +367,12 @@ func (h *modelSettingsHandler) patch(w nethttp.ResponseWriter, r *nethttp.Reques
 			return
 		}
 	}
-	if upstream != nil {
+	if routing != nil {
+		if err := routing.UpdateModelRouting(next, len(p.ConnectionID) > 0, upstream != nil, p.UpstreamModelID != nil || !p.customModelProtocol.empty()); err != nil {
+			scWriteError(w, err)
+			return
+		}
+	} else if upstream != nil {
 		if err := h.d.ModelUpstream.SetUpstream(id, upstream.baseURL, upstream.apiKey); err != nil {
 			scWriteError(w, err)
 			return

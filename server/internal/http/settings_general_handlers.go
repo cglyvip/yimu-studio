@@ -63,6 +63,8 @@ type generalSettingsView struct {
 	APIKeyMasked       string `json:"apiKeyMasked"`
 	// SignupURL 是设置页"还没有账号"引导链接；前端不写死公网地址（noPublicHost 守护）。
 	SignupURL string `json:"signupUrl"`
+	// AgnesPricingURL 是 Agnes 免费模型价格页链接，同样由服务端下发，前端不写死。
+	AgnesPricingURL map[string]string `json:"agnesPricingUrls"`
 }
 
 // upstreamSignupURL：全局上游默认留空，引导用户去 qqdao 申请账号。
@@ -91,7 +93,8 @@ func (h *generalSettingsHandler) view(r *nethttp.Request) (generalSettingsView, 
 		Version: h.d.Version, DataDir: h.d.DataDir,
 		BaseDomain: bd, BaseDomainModified: modified,
 		APIKeySet: key != "", APIKeyMasked: maskAPIKey(key),
-		SignupURL: upstreamSignupURL,
+		SignupURL:       upstreamSignupURL,
+		AgnesPricingURL: agnesPricingURLs(),
 	}, nil
 }
 

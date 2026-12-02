@@ -32,12 +32,15 @@ type ModelPatch struct {
 	CanvasRetryIntervalSec *int                       `json:"canvasRetryIntervalSec,omitempty"`
 	// Upstream 是每模型独立上游（本机字段，不属于内置字段白名单 / user_overrides）：
 	// 缺省 = 不改；null = 清空回落全局；{baseUrl, apiKey?} = 设置。原文保留，由 handler 严格解析。
-	Upstream json.RawMessage `json:"upstream,omitempty"`
+	Upstream        json.RawMessage `json:"upstream,omitempty"`
+	ConnectionID    json.RawMessage `json:"connectionId,omitempty"`
+	UpstreamModelID *string         `json:"upstreamModelId,omitempty"`
+	customModelProtocol
 }
 
 // Empty 报告补丁里是否一个字段都没有。
 func (p ModelPatch) Empty() bool {
-	return p.BuiltinEmpty() && len(p.Upstream) == 0
+	return p.BuiltinEmpty() && len(p.Upstream) == 0 && len(p.ConnectionID) == 0 && p.UpstreamModelID == nil && p.customModelProtocol.empty()
 }
 
 // BuiltinEmpty 报告补丁里是否没有任何经内置编辑服务修改的字段（不看 Upstream）。

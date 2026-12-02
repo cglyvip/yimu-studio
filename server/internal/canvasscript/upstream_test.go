@@ -2,8 +2,11 @@ package canvasscript
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 )
 
 func runOneTask(t *testing.T, svc *Service, sk *fakeSkills) {
@@ -26,6 +29,41 @@ func TestExecuteUsesModelOwnUpstream(t *testing.T) {
 	runOneTask(t, svc, sk)
 	if m := sk.runs[0].Model; m.BaseURL != "https://own.example" || m.APIKey != "sk-own" {
 		t.Fatalf("应走模型独立上游: %#v", m)
+	}
+}
+
+func TestExecuteUsesSavedConnectionAndUpstreamModelID(t *testing.T) {
+	sk := &fakeSkills{content: validCandidate}
+	svc, _ := newTestService(t, testConfig(), sk, fakeModels{configs: map[string]*models.ModelConfig{
+		testModel: {
+			ModelID:           testModel,
+			UpstreamModelID:   "upstream-text",
+			ConnectionID:      "account-a",
+			ConnectionBaseURL: "https://saved.example/v1/",
+			ConnectionAPIKey:  "sk-saved",
+			RequestTemplate:   json.RawMessage(`{"model":"template-text","max_tokens":8000}`),
+		},
+	}})
+	id := submitOne(t, svc)
+	ctx := context.Background()
+	task, ok := svc.claimOne(ctx)
+	if !ok {
+		t.Fatal("应抢到任务")
+	}
+	svc.execute(ctx, task, testConfig())
+	if len(sk.runs) != 1 {
+		t.Fatalf("应调一次技能, got %d", len(sk.runs))
+	}
+	m := sk.runs[0].Model
+	if m.BaseURL != "https://saved.example" || m.APIKey != "sk-saved" || m.Model != "upstream-text" {
+		t.Fatalf("应使用保存的连接和上游模型 ID: %#v", m)
+	}
+	if _, ok := m.ExtraFields["model"]; ok || m.ExtraFields["max_tokens"] != float64(8000) {
+		t.Fatalf("模板参数透传不对: %#v", m.ExtraFields)
+	}
+	got, err := svc.Get(ctx, 1, id)
+	if err != nil || got.Status != StatusSucceeded || got.Model != testModel {
+		t.Fatalf("任务应成功并保留本地模型 ID: %#v, %v", got, err)
 	}
 }
 

@@ -271,7 +271,10 @@ var ErrVerifiedAssetUpstreamMismatch = errors.New("已校验素材注册在合�
 // 否则用户只会看到上游一条晦涩的 asset not found。
 // 待办：素材按上游指纹分账号注册。
 func (s *Service) applyRealPersonRefs(userID int64, model *models.ModelConfig, inputs map[string]any) (map[string]any, error) {
-	if s.realPerson == nil || model == nil || !strings.HasPrefix(model.ModelID, "doubao-seedance") {
+	if s.realPerson == nil || model == nil {
+		return inputs, nil
+	}
+	if !strings.HasPrefix(model.ModelID, "doubao-seedance") && !strings.HasPrefix(model.WireModelID(), "doubao-seedance") {
 		return inputs, nil
 	}
 	out, err := s.replaceRealPersonImageRefs(userID, inputs)
@@ -288,7 +291,7 @@ func (s *Service) applyRealPersonRefs(userID int64, model *models.ModelConfig, i
 			assetModel = m
 		}
 	}
-	if !model.HasOwnUpstream() && !assetModel.HasOwnUpstream() {
+	if !hasDedicatedUpstream(model) && !hasDedicatedUpstream(assetModel) {
 		return out, nil // 两者都走全局，必然同一账号
 	}
 	genKey, genBase, gerr := s.upstreamCredentials(userID, model)
@@ -297,6 +300,10 @@ func (s *Service) applyRealPersonRefs(userID int64, model *models.ModelConfig, i
 		return nil, ErrVerifiedAssetUpstreamMismatch
 	}
 	return out, nil
+}
+
+func hasDedicatedUpstream(model *models.ModelConfig) bool {
+	return model != nil && (model.ConnectionID != "" || model.HasOwnUpstream())
 }
 
 // hasAssetRefs 报告 seedanceAssetRefFields 里是否有 asset:// 引用（刚替换的，或排队任务快照里已有的）。

@@ -42,7 +42,8 @@ func (f *fakeSettings) Set(key, value string) error {
 type fakeModels struct {
 	missing  map[string]bool
 	upstream map[string][2]string // model_id → {独立上游地址, Key}
-	err      error                // 非 nil 时模拟数据库瞬时错误
+	configs  map[string]*models.ModelConfig
+	err      error // 非 nil 时模拟数据库瞬时错误
 }
 
 func (f fakeModels) GetByModelID(id string) (*models.ModelConfig, error) {
@@ -50,6 +51,12 @@ func (f fakeModels) GetByModelID(id string) (*models.ModelConfig, error) {
 		return nil, f.err
 	}
 	if f.missing[id] {
+		return nil, models.ErrNotFound
+	}
+	if f.configs != nil {
+		if m, ok := f.configs[id]; ok {
+			return m, nil
+		}
 		return nil, models.ErrNotFound
 	}
 	up := f.upstream[id]

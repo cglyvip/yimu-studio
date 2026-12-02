@@ -22,6 +22,35 @@ func TestPrepareExecutionUsesModelOwnUpstream(t *testing.T) {
 	}
 }
 
+func TestPrepareExecutionUsesSavedConnectionAndPreservesTemplate(t *testing.T) {
+	m := &models.ModelConfig{
+		ModelID:           "local-video",
+		UpstreamModelID:   "upstream-video",
+		Enabled:           true,
+		BasePath:          "/v1/video/generations",
+		ConnectionID:      "account-a",
+		ConnectionBaseURL: "https://saved.example/v1/",
+		ConnectionAPIKey:  "sk-saved",
+		RequestTemplate:   json.RawMessage(`{"model":"template-video","prompt":"{{prompt}}"}`),
+	}
+	svc := planService(m, okSettings(), "sk-global")
+	svc.models = mapModels{m.ModelID: m}
+	plan, err := svc.prepareExecution(context.Background(), 1, m.ModelID, map[string]any{"prompt": "p"}, "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.baseDomain+plan.model.BasePath != "https://saved.example/v1/video/generations" || plan.apiKey != "sk-saved" {
+		t.Fatalf("应使用模型绑定的连接: %q %q", plan.baseDomain, plan.apiKey)
+	}
+	var body struct{ Model, Prompt string }
+	if err := json.Unmarshal(plan.payload, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Model != "template-video" || body.Prompt != "p" {
+		t.Fatalf("应保留请求模板的模型 ID 并正常插值: %s", plan.payload)
+	}
+}
+
 func TestPrepareExecutionFallsBackToGlobalUpstream(t *testing.T) {
 	m := &models.ModelConfig{ModelID: "m", Enabled: true, RequestTemplate: json.RawMessage(`{"prompt":"{{prompt}}"}`)}
 	plan, err := planService(m, okSettings(), "sk-global").prepareExecution(context.Background(), 1, "m", map[string]any{"prompt": "p"}, "", "", nil)

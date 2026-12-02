@@ -97,6 +97,42 @@ func TestSeedanceVerifiedAssetAllowedWhenSameAccount(t *testing.T) {
 	}
 }
 
+func TestSeedanceVerifiedAssetWithSavedConnections(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		genConnection, assetConnection string
+		genBase, assetBase             string
+		genKey, assetKey               string
+		wantMismatch                   bool
+	}{
+		{"生成模型绑定连接", "gen", "", "https://api.example.com", "", "sk-gen", "", true},
+		{"合规模型绑定连接", "", "asset", "", "https://api.example.com", "", "sk-asset", true},
+		{"两个连接账号不同", "gen", "asset", "https://a.example", "https://b.example", "sk-same", "sk-same", true},
+		{"两个连接指向同一账号", "gen", "asset", "https://a.example/v1/", "https://a.example", "sk-same", "sk-same", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gen, asset := seedanceModel("", ""), assetModel("", "")
+			gen.UpstreamModelID = gen.ModelID
+			gen.ModelID = "custom-seedance-alias"
+			gen.ConnectionID, gen.ConnectionBaseURL, gen.ConnectionAPIKey = tc.genConnection, tc.genBase, tc.genKey
+			asset.ConnectionID, asset.ConnectionBaseURL, asset.ConnectionAPIKey = tc.assetConnection, tc.assetBase, tc.assetKey
+			got, err := seedanceSvc(gen, asset).applyRealPersonRefs(1, gen, map[string]any{"images": []any{"media://library/1/a.png"}})
+			if tc.wantMismatch {
+				if !errors.Is(err, ErrVerifiedAssetUpstreamMismatch) {
+					t.Fatalf("应拒绝跨账号引用, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if imgs := got["images"].([]any); imgs[0] != "asset://A1" {
+				t.Fatalf("应替换成 asset://, got %v", imgs)
+			}
+		})
+	}
+}
+
 // 上游不同但没有引用已校验素材：照常放行，原样透传。
 func TestSeedanceOwnUpstreamWithoutVerifiedAssetPasses(t *testing.T) {
 	m := seedanceModel("https://other.example", "sk-other")

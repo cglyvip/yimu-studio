@@ -13,11 +13,11 @@ import (
 )
 
 func TestScDecodeStrictRejectsUnknownField(t *testing.T) {
-	req := httptest.NewRequest("PATCH", "/", strings.NewReader(`{"name":"x","requestTemplate":{}}`))
+	req := httptest.NewRequest("PATCH", "/", strings.NewReader(`{"name":"x","billingConfig":{}}`))
 	var p ModelPatch
 	err := scDecodeStrict(httptest.NewRecorder(), req, &p)
 	var ve *SettingsValidationError
-	if !errors.As(err, &ve) || ve.Field != "requestTemplate" || !strings.Contains(ve.Message, "不允许修改") {
+	if !errors.As(err, &ve) || ve.Field != "billingConfig" || !strings.Contains(ve.Message, "不允许修改") {
 		t.Fatalf("err=%v", err)
 	}
 }

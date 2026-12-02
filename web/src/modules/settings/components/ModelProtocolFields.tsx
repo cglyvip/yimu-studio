@@ -1,0 +1,95 @@
+import { Form, Input } from 'antd';
+import type { CustomModelProtocol, ModelType, ModelView, UISchema } from '../api';
+
+export type ModelProtocolChoice = 'openai' | 'custom' | number;
+
+const OPENAI_PROTOCOLS: Partial<Record<ModelType, string>> = {
+  text: 'OpenAI 兼容 · 文本对话',
+  image: 'OpenAI 兼容 · 图片生成',
+  audio: 'OpenAI 兼容 · 语音合成',
+};
+
+export function protocolOptions(type: ModelType, models: ModelView[], allowCustom = false) {
+  const standard = OPENAI_PROTOCOLS[type];
+  return [
+    ...(standard ? [{ value: 'openai' as const, label: standard }] : []),
+    ...models.filter((m) => m.type === type).map((m) => ({ value: m.id, label: `${m.name} · ${m.upstreamModelId || m.modelId}` })),
+    ...(allowCustom ? [{ value: 'custom' as const, label: '手动配置接口' }] : []),
+  ];
+}
+
+export interface ProtocolFormValues {
+  basePath?: string;
+  requestTemplate?: string;
+  pollingTemplate?: string;
+  uiSchema?: string;
+}
+
+function readJsonObject(value: string | undefined, allowNull: true): Record<string, unknown> | null | undefined;
+function readJsonObject(value: string | undefined, allowNull: false): Record<string, unknown> | undefined;
+function readJsonObject(value: string | undefined, allowNull: boolean): Record<string, unknown> | null | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  const parsed: unknown = JSON.parse(raw);
+  if (parsed === null && allowNull) return null;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('请填写 JSON 对象');
+  return parsed as Record<string, unknown>;
+}
+
+export function formToProtocol(values: ProtocolFormValues, original?: ModelView): CustomModelProtocol {
+  const result: CustomModelProtocol = {};
+  const path = values.basePath?.trim();
+  const request = readJsonObject(values.requestTemplate, false);
+  const polling = readJsonObject(values.pollingTemplate, true);
+  const schema = readJsonObject(values.uiSchema, true) as UISchema | null | undefined;
+  if (path && path !== original?.basePath) result.basePath = path;
+  if (request !== undefined && JSON.stringify(request) !== JSON.stringify(original?.requestTemplate)) result.requestTemplate = request;
+  if (polling !== undefined && JSON.stringify(polling) !== JSON.stringify(original?.pollingTemplate)) result.pollingTemplate = polling;
+  if (schema !== undefined && JSON.stringify(schema) !== JSON.stringify(original?.uiSchema)) result.uiSchema = schema;
+  return result;
+}
+
+export function protocolToForm(model: ModelView): ProtocolFormValues {
+  const format = (value: unknown) => value == null ? '' : JSON.stringify(value, null, 2);
+  return {
+    basePath: model.basePath,
+    requestTemplate: format(model.requestTemplate),
+    pollingTemplate: format(model.pollingTemplate),
+    uiSchema: format(model.uiSchema),
+  };
+}
+
+const JSON_FIELDS = [
+  { name: 'requestTemplate', label: '请求模板（JSON）' },
+  { name: 'pollingTemplate', label: '轮询模板（JSON）' },
+  { name: 'uiSchema', label: '参数定义（JSON）' },
+] as const;
+
+export function ModelProtocolFields({ creating = false }: { creating?: boolean }) {
+  return (
+    <>
+      <Form.Item name="basePath" label="请求路径" preserve={!creating}
+        extra="填写以 / 开头的接口路径，例如 /v1/video/generations。"
+        rules={[{ required: true, whitespace: true, message: '请填写请求路径' }]}>
+        <Input autoComplete="off" />
+      </Form.Item>
+      {JSON_FIELDS.map(({ name, label }) => (
+        <Form.Item key={name} name={name} label={label} preserve={!creating}
+          extra={name !== 'requestTemplate' ? '可选。输入 null 清空。' : undefined}
+          rules={[
+            { required: name === 'requestTemplate', whitespace: true, message: '请填写请求模板' },
+            { validator: async (_, value?: string) => {
+              try {
+                if (name === 'requestTemplate') readJsonObject(value, false);
+                else readJsonObject(value, true);
+              } catch {
+                throw new Error(name === 'requestTemplate' ? '请填写有效的 JSON 对象' : '请填写有效的 JSON 对象或 null');
+              }
+            } },
+          ]}>
+          <Input.TextArea rows={3} spellCheck={false} />
+        </Form.Item>
+      ))}
+    </>
+  );
+}

@@ -32,8 +32,16 @@ type ModelConfig struct {
 	UpdatedAt        time.Time       `json:"updatedAt"`
 	// UpstreamBaseURL / UpstreamAPIKey 是每模型独立上游（0070）：两项同时非空才生效，否则走全局。
 	// 只经 ResolveUpstream 使用；json:"-" 保证任何直接序列化 ModelConfig 的接口都不会带出 Key 明文。
-	UpstreamBaseURL string `json:"-"`
-	UpstreamAPIKey  string `json:"-"`
+	UpstreamBaseURL                                            string `json:"-"`
+	UpstreamAPIKey                                             string `json:"-"`
+	ConnectionID                                               string `json:"connectionId,omitempty"`
+	UpstreamModelID                                            string `json:"upstreamModelId,omitempty"`
+	ConnectionBaseURL, ConnectionAPIKey, ConnectionCatalogPath string `json:"-"`
+	// ConnectionEndpoints 是连接下可轮询的（地址, Key）池；ConnectionPreset / FreeTrialConfirmed
+	// 标记预设连接及其免费档确认状态。三者只经 ResolveUpstream 使用。
+	ConnectionEndpoints        []ConnectionEndpoint `json:"-"`
+	ConnectionPreset           string               `json:"-"`
+	ConnectionFreeTrialConfirmed bool               `json:"-"`
 }
 
 // DefaultGenConcurrency 是 gen_control.concurrency 缺失/为 0 时的兜底并发额度。
@@ -180,8 +188,8 @@ func (r *SQLiteRepository) Create(m ModelConfig) (ModelConfig, error) {
 		uiSchema = string(m.UISchema)
 	}
 	res, err := r.db.Exec(
-		`INSERT INTO model_configs (type, name, model_id, base_path, admin_note, price_note, image_input_format, image_request_mode, enabled, hidden, sort_order, request_template, polling_template, ui_schema, billing_config, gen_control, user_created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.Type, m.Name, m.ModelID, m.BasePath, m.AdminNote, m.PriceNote, m.ImageInputFormat, m.ImageRequestMode, m.Enabled, m.Hidden, m.SortOrder, string(m.RequestTemplate), polling, uiSchema, nullableJSON(m.BillingConfigRaw), nullableJSON(m.GenControlRaw), m.UserCreated,
+		`INSERT INTO model_configs (type, name, model_id, base_path, admin_note, price_note, image_input_format, image_request_mode, enabled, hidden, sort_order, request_template, polling_template, ui_schema, billing_config, gen_control, user_created, connection_id, upstream_model_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?)`,
+		m.Type, m.Name, m.ModelID, m.BasePath, m.AdminNote, m.PriceNote, m.ImageInputFormat, m.ImageRequestMode, m.Enabled, m.Hidden, m.SortOrder, string(m.RequestTemplate), polling, uiSchema, nullableJSON(m.BillingConfigRaw), nullableJSON(m.GenControlRaw), m.UserCreated, m.ConnectionID, m.UpstreamModelID,
 	)
 	if err != nil {
 		return ModelConfig{}, err
@@ -205,8 +213,8 @@ func (r *SQLiteRepository) Update(id int64, m ModelConfig) (ModelConfig, error) 
 		uiSchema = string(m.UISchema)
 	}
 	_, err := r.db.Exec(
-		`UPDATE model_configs SET type=?, name=?, model_id=?, base_path=?, admin_note=?, price_note=?, image_input_format=?, image_request_mode=?, enabled=?, hidden=?, sort_order=?, request_template=?, polling_template=?, ui_schema=?, billing_config=?, gen_control=? WHERE id=?`,
-		m.Type, m.Name, m.ModelID, m.BasePath, m.AdminNote, m.PriceNote, m.ImageInputFormat, m.ImageRequestMode, m.Enabled, m.Hidden, m.SortOrder, string(m.RequestTemplate), polling, uiSchema, nullableJSON(m.BillingConfigRaw), nullableJSON(m.GenControlRaw), id,
+		`UPDATE model_configs SET type=?, name=?, model_id=?, base_path=?, admin_note=?, price_note=?, image_input_format=?, image_request_mode=?, enabled=?, hidden=?, sort_order=?, request_template=?, polling_template=?, ui_schema=?, billing_config=?, gen_control=?, connection_id=NULLIF(?, ''), upstream_model_id=? WHERE id=?`,
+		m.Type, m.Name, m.ModelID, m.BasePath, m.AdminNote, m.PriceNote, m.ImageInputFormat, m.ImageRequestMode, m.Enabled, m.Hidden, m.SortOrder, string(m.RequestTemplate), polling, uiSchema, nullableJSON(m.BillingConfigRaw), nullableJSON(m.GenControlRaw), m.ConnectionID, m.UpstreamModelID, id,
 	)
 	if err != nil {
 		return ModelConfig{}, err
@@ -220,8 +228,13 @@ func (r *SQLiteRepository) Delete(id int64) error {
 	return err
 }
 
+const modelSelect = `SELECT id, type, name, model_id, base_path, admin_note, price_note, image_input_format, image_request_mode, enabled, hidden, sort_order, request_template, polling_template, ui_schema, billing_config, gen_control, created_at, updated_at, upstream_base_url, upstream_api_key, user_created, COALESCE(connection_id, ''), upstream_model_id,
+COALESCE((SELECT base_url FROM api_connections WHERE id = model_configs.connection_id), ''),
+COALESCE((SELECT api_key FROM api_connections WHERE id = model_configs.connection_id), ''),
+COALESCE((SELECT catalog_path FROM api_connections WHERE id = model_configs.connection_id), '') FROM model_configs`
+
 func (r *SQLiteRepository) List(onlyVisible bool) ([]ModelConfig, error) {
-	q := `SELECT id, type, name, model_id, base_path, admin_note, price_note, image_input_format, image_request_mode, enabled, hidden, sort_order, request_template, polling_template, ui_schema, billing_config, gen_control, created_at, updated_at, upstream_base_url, upstream_api_key, user_created FROM model_configs`
+	q := modelSelect
 	if onlyVisible {
 		q += ` WHERE enabled = 1 AND hidden = 0`
 	}
@@ -235,6 +248,9 @@ func (r *SQLiteRepository) List(onlyVisible bool) ([]ModelConfig, error) {
 	for rows.Next() {
 		m, err := scanModelConfig(rows)
 		if err != nil {
+			return nil, err
+		}
+		if err := r.attachConnection(m); err != nil {
 			return nil, err
 		}
 		out = append(out, *m)
@@ -256,12 +272,15 @@ func (r *SQLiteRepository) FreezeEstimateForModel(slug string) (int64, error) {
 }
 
 func (r *SQLiteRepository) GetByModelID(modelID string) (*ModelConfig, error) {
-	row := r.db.QueryRow(`SELECT id, type, name, model_id, base_path, admin_note, price_note, image_input_format, image_request_mode, enabled, hidden, sort_order, request_template, polling_template, ui_schema, billing_config, gen_control, created_at, updated_at, upstream_base_url, upstream_api_key, user_created FROM model_configs WHERE model_id = ?`, modelID)
+	row := r.db.QueryRow(modelSelect+` WHERE model_id = ?`, modelID)
 	m, err := scanModelConfig(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
+		return nil, err
+	}
+	if err := r.attachConnection(m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -271,12 +290,15 @@ func (r *SQLiteRepository) GetByModelID(modelID string) (*ModelConfig, error) {
 // agent_tools.source_model_id（指向 model_configs.id 的外键）映射回
 // generation.Service 路由所用的 model_id slug。
 func (r *SQLiteRepository) GetByID(id int64) (*ModelConfig, error) {
-	row := r.db.QueryRow(`SELECT id, type, name, model_id, base_path, admin_note, price_note, image_input_format, image_request_mode, enabled, hidden, sort_order, request_template, polling_template, ui_schema, billing_config, gen_control, created_at, updated_at, upstream_base_url, upstream_api_key, user_created FROM model_configs WHERE id = ?`, id)
+	row := r.db.QueryRow(modelSelect+` WHERE id = ?`, id)
 	m, err := scanModelConfig(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
+		return nil, err
+	}
+	if err := r.attachConnection(m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -290,7 +312,7 @@ func scanModelConfig(scanner modelConfigScanner) (*ModelConfig, error) {
 	var m ModelConfig
 	var req []byte
 	var poll, uiSchema, billingCfg, genCtrl sql.NullString
-	if err := scanner.Scan(&m.ID, &m.Type, &m.Name, &m.ModelID, &m.BasePath, &m.AdminNote, &m.PriceNote, &m.ImageInputFormat, &m.ImageRequestMode, &m.Enabled, &m.Hidden, &m.SortOrder, &req, &poll, &uiSchema, &billingCfg, &genCtrl, &m.CreatedAt, &m.UpdatedAt, &m.UpstreamBaseURL, &m.UpstreamAPIKey, &m.UserCreated); err != nil {
+	if err := scanner.Scan(&m.ID, &m.Type, &m.Name, &m.ModelID, &m.BasePath, &m.AdminNote, &m.PriceNote, &m.ImageInputFormat, &m.ImageRequestMode, &m.Enabled, &m.Hidden, &m.SortOrder, &req, &poll, &uiSchema, &billingCfg, &genCtrl, &m.CreatedAt, &m.UpdatedAt, &m.UpstreamBaseURL, &m.UpstreamAPIKey, &m.UserCreated, &m.ConnectionID, &m.UpstreamModelID, &m.ConnectionBaseURL, &m.ConnectionAPIKey, &m.ConnectionCatalogPath); err != nil {
 		return nil, err
 	}
 	m.RequestTemplate = json.RawMessage(req)

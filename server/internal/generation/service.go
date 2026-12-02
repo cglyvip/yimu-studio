@@ -784,25 +784,41 @@ func (s *Service) ResumeOrphanedTasks() {
 			continue
 		}
 		// 逐任务解析上游:不同模型可能单独配了上游(每模型独立上游),没配的回落全局。
-		apiKey, baseDomain, err := s.upstreamCredentials(task.UserID, model)
-		if err != nil {
-			log.Printf("generation: resume task %d: upstream unavailable (model %s): %v", task.ID, task.ModelID, err)
-			continue
-		}
-		// 从持久化的 task.Input（形如 {"modelId":...,"inputs":{...},"note":...}）
-		// 解出原始 inputs(settle 按量计费需要) + 操作标签(重建账单交易详情)。
+		// 多 Key 轮询下必须按提交时记下的指纹钉回同一个账号,否则拿 A 账号的 task_id 去问 B 账号。
+		// 解码在解析之前:失败退款需要模型和操作标签。
 		var reqInputs map[string]any
 		var inputCapture struct {
 			Inputs map[string]any `json:"inputs"`
 			Note   string         `json:"note"`
 		}
+		// 从持久化的 task.Input（形如 {"modelId":...,"inputs":{...},"note":...}）
+		// 解出原始 inputs(settle 按量计费需要) + 操作标签(重建账单交易详情)。
 		if err := json.Unmarshal(task.Input, &inputCapture); err == nil {
 			reqInputs = inputCapture.Inputs
+		}
+		apiKey, baseDomain, err := s.upstreamCredentialsForTask(task.UserID, model, task.UpstreamFingerprint)
+		routeChanged := errors.Is(err, models.ErrUpstreamRouteChanged)
+		unconfirmed := errors.Is(err, models.ErrConnectionFreeTrialUnconfirmed)
+		if err != nil && !routeChanged && !unconfirmed {
+			log.Printf("generation: resume task %d: upstream unavailable (model %s): %v", task.ID, task.ModelID, err)
+			continue
 		}
 		// 接管必须先 CAS 取得新代次:抢不到 = 心跳其实还活着/别的 leader 先接了,
 		// 都不该动。
 		lease, won, err := s.repo.ClaimStaleRunning(task.ID, lifecycle.InstanceID(), s.staleSec())
 		if err != nil || !won {
+			continue
+		}
+		if routeChanged {
+			// 上游配置在任务进行中被改过（换地址/换 Key/切回全局），当前连接
+			// 已找不到原账号。对 4xx 退避会白等整个轮询窗口，故立即失败退款。
+			log.Printf("generation: resume task %d: 上游指纹不一致，判失败 (model %s)", task.ID, task.ModelID)
+			_, _ = s.finishFailureTx(context.Background(), task.ID, lease, upstreamChangedMessage(task.UpstreamTaskID), ledgerNote(model, inputCapture.Note))
+			continue
+		}
+		if unconfirmed {
+			// 原账号仍在，但免费条件未确认：取得租约后本地失败退款，绝不继续查询上游。
+			_, _ = s.finishFailureTx(context.Background(), task.ID, lease, models.ErrConnectionFreeTrialUnconfirmed.Error()+"，已停止查询并退款（上游任务 ID："+task.UpstreamTaskID+"）", ledgerNote(model, inputCapture.Note))
 			continue
 		}
 		// 上游配置在任务进行中被改过（换地址/换 Key/切回全局），当前凭据查不到这个上游

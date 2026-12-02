@@ -52,6 +52,7 @@ export interface GeneralSettings {
   apiKeyMasked: string;
   /** 设置页"还没有账号"的申请链接，由 sidecar 给出。 */
   signupUrl?: string;
+  agnesPricingUrls?: Partial<Record<AgnesRegion, string>>;
 }
 export interface UpstreamUpdate {
   baseDomain?: string;
@@ -70,6 +71,58 @@ export interface DataDirCheck {
 export const checkDataDir = (path: string) => request<DataDirCheck>('POST', '/data-dir/check', { path });
 
 // ---- 模型中心 ----
+export type AgnesRegion = 'cn' | 'international';
+export interface ConnectionEndpointView {
+  baseURL: string;
+  catalogPath: string;
+  apiKeysMasked: string[];
+}
+export interface ConnectionView {
+  id: string;
+  name: string;
+  baseURL: string;
+  apiKeyMasked: string;
+  catalogPath: string;
+  endpoints?: ConnectionEndpointView[];
+  preset?: `agnes-${AgnesRegion}`;
+  freeTrialConfirmed?: boolean;
+}
+export function connectionEndpoints(connection: ConnectionView): ConnectionEndpointView[] {
+  const endpoints = connection.endpoints ?? [{
+    baseURL: connection.baseURL,
+    catalogPath: connection.catalogPath,
+    apiKeysMasked: connection.apiKeyMasked ? [connection.apiKeyMasked] : [],
+  }];
+  return endpoints.map((endpoint) => ({ ...endpoint, apiKeysMasked: endpoint.apiKeysMasked ?? [] }));
+}
+export interface ConnectionInput {
+  name: string;
+  endpoints: Array<{
+    baseURL: string;
+    catalogPath?: string;
+    apiKeys?: string[];
+    appendKeys?: string[];
+  }>;
+}
+export interface AgnesConnectionInput {
+  region: AgnesRegion;
+  apiKeys?: string[];
+  replaceKeys?: boolean;
+  freeTrialConfirmed?: boolean;
+}
+export const listConnections = () => request<{ data: ConnectionView[] }>('GET', '/connections').then((r) => r.data);
+export const createConnection = (input: ConnectionInput) => request<ConnectionView>('POST', '/connections', input);
+export const saveAgnesConnection = (input: AgnesConnectionInput) => request<ConnectionView>('POST', '/connections/agnes', input);
+const connectionPath = (id: string) => `/connections/${encodeURIComponent(id)}`;
+export const updateConnection = (id: string, input: ConnectionInput) => request<ConnectionView>('PUT', connectionPath(id), input);
+export async function deleteConnection(id: string): Promise<void> {
+  await request<void>('DELETE', connectionPath(id));
+}
+export function listConnectionModels(id: string, selection?: { endpoint: number; key: number }) {
+  const query = selection ? `?${new URLSearchParams({ endpoint: String(selection.endpoint), key: String(selection.key) })}` : '';
+  return request<{ data: string[] }>('GET', `${connectionPath(id)}/models${query}`).then((r) => r.data);
+}
+
 export type UISchema = Record<string, { label?: string; default?: string | number; options?: { label?: string; value: string | number }[] }>;
 export interface GenControl {
   concurrency?: number;
@@ -77,10 +130,12 @@ export interface GenControl {
   inputLimits?: Record<string, { min?: number | null; max?: number | null }>;
   inputDuration?: unknown;
 }
+export type ModelType = 'image' | 'video' | 'audio' | 'text';
 export interface ModelView {
+  preset?: ConnectionView['preset'];
   id: number;
   source?: 'builtin' | 'user';
-  type: string;
+  type: ModelType;
   name: string;
   modelId: string;
   enabled: boolean;
@@ -95,15 +150,17 @@ export interface ModelView {
   genControl: GenControl | null;
   modifiedFields: string[];
   references: string[];
-  /** 模型单独配置的上游；未配置时 configured=false，走全局。 */
+  /** 兼容原有的每模型独立配置；没有连接也没有独立配置时走全局。 */
   upstream: ModelUpstream;
+  connectionId?: string;
+  upstreamModelId?: string;
 }
 export interface ModelUpstream {
   configured: boolean;
   baseUrl: string;
   apiKeyMasked: string;
 }
-export interface ModelPatch {
+export interface ModelPatch extends CustomModelProtocol {
   enabled?: boolean;
   hidden?: boolean;
   name?: string;
@@ -112,15 +169,22 @@ export interface ModelPatch {
   concurrency?: number;
   canvasMaxRetries?: number;
   canvasRetryIntervalSec?: number;
-  /** 对象：设置/修改（apiKey 不传表示保留原 Key）；null：清空，恢复走全局；不带：不改。 */
+  /** 对象：设置/修改（apiKey 不传表示保留原 Key）；null：清空独立配置；不带：不改。 */
   upstream?: { baseUrl: string; apiKey?: string } | null;
+  connectionId?: string | null;
+  upstreamModelId?: string;
 }
 export const listModels = () => request<{ data: ModelView[] }>('GET', '/models').then((r) => r.data);
-export interface ModelCreate {
-  templateId: number;
-  name: string;
-  modelId: string;
+export interface CustomModelProtocol {
+  basePath?: string;
+  requestTemplate?: Record<string, unknown>;
+  pollingTemplate?: Record<string, unknown> | null;
+  uiSchema?: UISchema | null;
 }
+export type ModelCreate = { name: string; templateId?: number; connectionId?: string } & CustomModelProtocol & (
+  | { type: ModelType; upstreamModelId: string; modelId?: string }
+  | { templateId: number; modelId: string; type?: ModelType; upstreamModelId?: never }
+);
 export const createModel = (input: ModelCreate) => request<ModelView>('POST', '/models', input);
 export const patchModel = (id: number, p: ModelPatch) => request<ModelView>('PATCH', `/models/${id}`, p);
 export const restoreModel = (id: number) => request<ModelView>('POST', `/models/${id}/restore-default`);

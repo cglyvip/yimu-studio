@@ -401,8 +401,8 @@ func (s *Service) execute(ctx context.Context, t *Task, cfg Config) {
 		fail("风格对应的 skill 不可用", err.Error())
 		return
 	}
-	// 上游地址与 Key 经 models.ResolveUpstream 解析：任务记录的模型单独配了上游就用模型的，
-	// 否则回落全局（Key 走 keyResolver）。模型行查不到时同样回落全局。
+	// 按任务记录的本地模型 ID 查配置，并通过 models.ResolveUpstream 解析地址与 Key。
+	// 模型绑定 API 连接或配置了独立上游时优先用该配置，否则回落全局（Key 走 keyResolver）。
 	// 只有 ErrNotFound 才回落全局；数据库瞬时错误直接失败重试，不把剧本发到可能是另一个
 	// 计费账号的全局上游。
 	var mcfg *models.ModelConfig
@@ -458,11 +458,13 @@ func (s *Service) execute(ctx context.Context, t *Task, cfg Config) {
 	}
 }
 
-// skillModelConfig 把模型中心那行的请求模板整份透传给上游。m 为 nil（模型行查不到）时不透传。
+// skillModelConfig 给技能运行时传上游模型 ID 和可复用的模板参数。
+// 模型行查不到时沿用任务记录的模型 ID，也没有模板参数可透传。
 func skillModelConfig(baseDomain, sk, modelName string, m *models.ModelConfig) skillruntime.ModelConfig {
 	var template json.RawMessage
 	if m != nil {
 		template = m.RequestTemplate
+		modelName = m.WireModelID()
 	}
 	return skillruntime.ModelConfig{
 		BaseURL:     baseDomain,

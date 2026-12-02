@@ -164,8 +164,8 @@ func boolToInt(b bool) int {
 
 // PlannerDeps 是 BuildPlannerForUser 需要的一组依赖。
 //
-// 上游地址与 SK 经 models.ResolveUpstream 解析：backbone.ModelName 对应的模型行单独配了上游
-// 就用模型的；否则回落全局——Settings 供 base_domain，UpstreamKey 供全局 SK（和 chat handler 一致）。
+// 上游地址与 SK 经 models.ResolveUpstream 解析：按 backbone.ModelName 查本地模型行，
+// 优先用已绑定的 API 连接或模型独立上游，否则回落全局（Settings 供地址，UpstreamKey 供 SK）。
 //
 // Models + Billing 让 agent 的每次 LLM 往返都能像 chat 一样 freeze→settle：
 // backbone 没有自己的计费字段，所以按 backbone.ModelName 去 model_configs 取计费
@@ -208,10 +208,8 @@ type AgentBilling interface {
 // eino ChatModel。
 //
 // 每个 backbone 都走 OpenAI 兼容上游：BaseURL / APIKey 由 models.ResolveUpstream 给出
-// （模型独立上游优先，否则全局 base_domain + upstream_api_key；BaseURL 自动补 "/v1" 后缀）。
-// cfg.Provider 只是元数据——newapi 会在 /v1/chat/completions 上把每个
-// provider 都归一成 OpenAI 形态，所以我们始终用 eino-ext 的 openai client，
-// 按 cfg.ModelName 路由。
+// （BaseURL 自动补 "/v1" 后缀）。cfg.Provider 只是元数据：newapi 会把每个 provider
+// 归一成 OpenAI 形态。cfg.ModelName 用于本地模型查询，出网请求使用上游模型 ID。
 func BuildPlannerForUser(ctx context.Context, userID int64, deps PlannerDeps) (model.ChatModel, error) {
 	cm, _, _, err := buildModelForUser(ctx, userID, RolePlanner, deps)
 	return cm, err
@@ -321,10 +319,14 @@ func buildModelForUser(ctx context.Context, userID int64, role string, deps Plan
 		return nil, nil, noBilling, fmt.Errorf("%s backbone: upstream_api_key is not configured", role)
 	}
 	baseURL := normaliseNewapiBaseURL(baseDomain)
+	wireModelID := cfg.ModelName
+	if mcfg != nil {
+		wireModelID = mcfg.WireModelID()
+	}
 	cm, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
 		APIKey:      apiKey,
 		BaseURL:     baseURL,
-		Model:       cfg.ModelName,
+		Model:       wireModelID,
 		MaxTokens:   intPtr(cfg.MaxTokens),
 		Temperature: float32Ptr(cfg.Temperature),
 		// 挂日志 transport：planner 的 HTTP 由 eino 内部的 openai client 发出，不走
