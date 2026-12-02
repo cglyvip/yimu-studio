@@ -339,8 +339,8 @@ func TestStartupFailuresExitOneWithStderr(t *testing.T) {
 	}
 }
 
-// 首次启动在打印 READY 之前就已把内置模型和配置导入 data.db。
-func TestBuiltinSeedImportedOnStartup(t *testing.T) {
+// 首次启动在打印 READY 之前补入非模型设置；模型连接和 Agent 模型/工具目录均由用户配置。
+func TestOpenConfigOnStartup(t *testing.T) {
 	bin := buildSidecar(t)
 	dataDir := t.TempDir()
 	startSidecar(t, bin, dataDir)
@@ -349,15 +349,29 @@ func TestBuiltinSeedImportedOnStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	var models, settings int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM model_configs`).Scan(&models); err != nil {
+
+	var models, connections, backbones, tools, settings int
+	for _, q := range []struct {
+		query string
+		out   *int
+	}{
+		{`SELECT COUNT(*) FROM model_configs`, &models},
+		{`SELECT COUNT(*) FROM api_connections`, &connections},
+		{`SELECT COUNT(*) FROM agent_backbone_models`, &backbones},
+		{`SELECT COUNT(*) FROM agent_tools`, &tools},
+		{`SELECT COUNT(*) FROM settings WHERE "key" IN ('base_domain', 'canvas_light_control', 'canvas_multi_angle', 'canvas_postprocess_config', 'canvas_script_config', 'gen_image_prompt_presets')`, &settings},
+	} {
+		if err := conn.QueryRow(q.query).Scan(q.out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var baseDomain string
+	if err := conn.QueryRow(`SELECT value FROM settings WHERE "key"='base_domain'`).Scan(&baseDomain); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM settings WHERE "key" IN ('base_domain', 'canvas_light_control', 'canvas_multi_angle', 'canvas_postprocess_config', 'canvas_script_config', 'gen_image_prompt_presets')`).Scan(&settings); err != nil {
-		t.Fatal(err)
-	}
-	if models != 27 || settings != 6 {
-		t.Fatalf("models=%d settings=%d, want 27/6", models, settings)
+	if models != 0 || connections != 0 || backbones != 0 || tools != 0 || settings != 6 || baseDomain != "" {
+		t.Fatalf("models=%d connections=%d backbones=%d tools=%d settings=%d base_domain=%q, want 0/0/0/0/6/empty",
+			models, connections, backbones, tools, settings, baseDomain)
 	}
 }
 

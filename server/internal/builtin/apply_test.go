@@ -29,21 +29,15 @@ func simulateUserEdit(t *testing.T, conn *sql.DB, sqlText string, args ...any) {
 	}
 }
 
-func TestApplyFirstLaunchImportsEmbeddedSeed(t *testing.T) {
+func TestApplyFirstLaunchImportsSettingsWithoutFixedModels(t *testing.T) {
 	conn := dbtest.Open(t)
 	if err := Apply(conn); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := Load()
 	var n int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM model_configs WHERE user_overrides = '[]'`).Scan(&n); err != nil || n != 27 {
-		t.Fatalf("模型数=%d err=%v", n, err)
-	}
-	for _, m := range s.Models {
-		r := modelByID(t, conn, m.ModelID)
-		if r.ID != m.ID {
-			t.Fatalf("%s 的 id=%d，必须保留生产 id %d", m.ModelID, r.ID, m.ID)
-		}
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM model_configs`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("新库不应导入固定模型：模型数=%d err=%v", n, err)
 	}
 	for _, st := range s.Settings {
 		if got := settingByKey(t, conn, st.Key); got.Value != st.Value || got.Overrides != nil {

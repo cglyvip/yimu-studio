@@ -160,7 +160,8 @@ func wire(conn *sql.DB, storage *assets.LocalStorage, auth localauth.Config, dat
 		ModelEdit:     apphttp.NewPolicyModelEdit(policy, modelsRepo),
 		SettingEdit:   apphttp.NewPolicySettingEdit(policy, settingsRepo),
 		// Agent 模型只读（写死为内置值），仅供模型中心标注引用。
-		Agent: apphttp.NewBackboneAgentModels(agent.NewBackboneRepo(conn)),
+		Agent:        apphttp.NewBackboneAgentModels(agent.NewBackboneRepo(conn)),
+		DynamicTools: apphttp.NewBackboneAgentModelsWithTools(agent.NewBackboneRepo(conn), agent.NewAgentToolsRepo(conn), modelsRepo),
 	}
 
 	cleaner := apphttp.NewProjectCleaner(projectsRepo, assetsRepo, usersRepo, genTasks, orphans, conn)

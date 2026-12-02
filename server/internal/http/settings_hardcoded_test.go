@@ -1,7 +1,8 @@
 package http
 
-// 视频后处理、绘图预设、多角度、打光、剧本生成分镜五项配置与 Agent 模型写死为内置值。
+// 视频后处理、绘图预设、多角度、打光、剧本生成分镜五项配置写死为内置值。
 // /api/v1/settings 下这些页面的读写接口全部注销（只有设置页在用）；画布运行时的读取接口另见 TestRuntimeConfigRoutesStillServed。
+// Agent 角色模型已改为开放配置（GET/PUT /agent-models），见 settings_agent_models_handlers_test.go。
 
 import (
 	"encoding/json"
@@ -32,12 +33,6 @@ func TestHardcodedSettingsRoutesAreGone(t *testing.T) {
 			call{"POST", "/configs/" + k + "/restore-default", ""},
 		)
 	}
-	calls = append(calls,
-		call{"GET", "/agent-models", ""},
-		call{"PUT", "/agent-models/1", `{"modelName":"gpt-5.5"}`},
-		call{"PATCH", "/agent-models/1", `{"modelName":"gpt-5.5"}`},
-		call{"POST", "/agent-models/1/restore-default", ""},
-	)
 	for _, c := range calls {
 		if code, body := e.do(c.method, c.path, c.body); code != nethttp.StatusNotFound && code != nethttp.StatusMethodNotAllowed {
 			t.Errorf("%s %s 应 404/405，got %d %s", c.method, c.path, code, body)
@@ -50,7 +45,7 @@ func TestHardcodedSettingsRoutesAreGone(t *testing.T) {
 	}
 }
 
-// 设置页剩下的接口照常：通用、模型中心（字段编辑 + 恢复默认）。
+// 设置页剩下的接口照常：通用、模型中心（开放模型的字段编辑）。
 func TestRemainingSettingsRoutesStillWork(t *testing.T) {
 	e := newWhitelistEnv(t)
 	if code, body := e.do("GET", "/general", ""); code != 200 {
@@ -72,9 +67,6 @@ func TestRemainingSettingsRoutesStillWork(t *testing.T) {
 	id := jsonInt(list.Data[0].ID)
 	if code, body := e.do("PATCH", "/models/"+id, `{"name":"我的模型"}`); code != 200 {
 		t.Fatalf("PATCH 模型名：%d %s", code, body)
-	}
-	if code, body := e.do("POST", "/models/"+id+"/restore-default", ""); code != 200 {
-		t.Fatalf("恢复默认：%d %s", code, body)
 	}
 }
 

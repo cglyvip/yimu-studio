@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ func registerModelSettings(r chi.Router, d SettingsCenterDeps) {
 	registerConnectionRoutes(r, h)
 	r.Get("/models", h.list)
 	r.Post("/models", h.create)
+	r.Delete("/models/{id}", h.delete)
 	r.Patch("/models/{id}", h.patch)
 	r.Post("/models/{id}/restore-default", h.restore)
 	r.Post("/models/test-connection", h.testConnection)
@@ -124,6 +126,20 @@ func modelReferences(ctx context.Context, d SettingsCenterDeps) (map[string][]st
 		}
 		for _, r := range refs {
 			add(r.ModelID, settingsConfigLabels[key])
+		}
+	}
+	if tools := d.DynamicTools; tools != nil {
+		items, err := tools.ListModelTools()
+		if err != nil {
+			return nil, err
+		}
+		for _, it := range items {
+			// 由模型动态生成的工具通过 source_model_id 外键级联清理，不是删除阻塞引用。
+			// 其它工具可能由外部配置引用模型时仍须显示出来。
+			if it.Generated {
+				continue
+			}
+			add(it.ModelID, "Agent工具 · "+it.DisplayName)
 		}
 	}
 	if d.Agent != nil {
@@ -265,6 +281,13 @@ func (h *modelSettingsHandler) create(w nethttp.ResponseWriter, r *nethttp.Reque
 		scWriteError(w, err)
 		return
 	}
+	if tools := h.d.DynamicTools; tools != nil {
+		if err := tools.CreateModelTool(created.ID, created.Type, created.Name); err != nil {
+			_ = h.d.Models.Delete(created.ID)
+			scWriteError(w, err)
+			return
+		}
+	}
 	writeJSON(w, nethttp.StatusCreated, toModelView(created, nil, nil))
 }
 
@@ -305,6 +328,63 @@ func cloneRequestTemplate(raw json.RawMessage, oldID, newID string) (json.RawMes
 		return nil, scValidation("templateId", "该模板没有可可靠替换的模型标识，请选择其他模板")
 	}
 	return json.Marshal(root)
+}
+
+// delete 删除未被设置或 Agent 角色引用的模型；引用存在时返回明确冲突，避免留下悬空配置。
+func (h *modelSettingsHandler) delete(w nethttp.ResponseWriter, r *nethttp.Request) {
+	id, err := parseSettingsID(r)
+	if err != nil {
+		scWriteError(w, err)
+		return
+	}
+	m, err := h.d.Models.GetByID(id)
+	if err != nil {
+		scWriteError(w, err)
+		return
+	}
+	refs, err := modelReferences(r.Context(), h.d)
+	if err != nil {
+		scWriteError(w, err)
+		return
+	}
+	users := refs[m.ModelID]
+	// 历史任务和画布快照不是外键，删除模型不会级联清理；检查并作为阻塞引用展示。
+	var taskCount, snapshotCount int
+	dbProvider, ok := h.d.Models.(interface{ DB() *sql.DB })
+	if !ok {
+		scWriteError(w, errors.New("model repository does not expose reference storage"))
+		return
+	}
+	db := dbProvider.DB()
+	if err := db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM generation_tasks WHERE model_id = ?`, m.ModelID).Scan(&taskCount); err != nil {
+		scWriteError(w, err)
+		return
+	}
+	if taskCount > 0 {
+		users = append(users, fmt.Sprintf("生成历史（%d 项）", taskCount))
+	}
+	if err := db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM workflow_snapshots WHERE payload LIKE ?`, "%"+m.ModelID+"%").Scan(&snapshotCount); err != nil {
+		scWriteError(w, err)
+		return
+	}
+	if snapshotCount > 0 {
+		users = append(users, fmt.Sprintf("画布项目（%d 项）", snapshotCount))
+	}
+	for _, u := range users {
+		if strings.HasPrefix(u, "Agent工具 · ") {
+			continue // Agent 工具通过 source_model_id 外键随模型级联删除。
+		}
+		writeJSON(w, nethttp.StatusConflict, map[string]any{
+			"error":      "该模型正被以下设置使用：" + strings.Join(users, "、") + "。请先解绑或改用其他模型后再删除",
+			"references": users,
+		})
+		return
+	}
+	if err := h.d.Models.Delete(id); err != nil {
+		scWriteError(w, err)
+		return
+	}
+	w.WriteHeader(nethttp.StatusNoContent)
 }
 
 func (h *modelSettingsHandler) patch(w nethttp.ResponseWriter, r *nethttp.Request) {

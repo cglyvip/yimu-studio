@@ -11,7 +11,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.1.0' }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { applyDataDirChange, getGeneral, patchModel, SettingsApiError, switchToExistingDataDir } from './api';
+import { applyDataDirChange, deleteModel, getGeneral, patchModel, SettingsApiError, switchToExistingDataDir } from './api';
 
 const fetchMock = vi.fn();
 beforeEach(() => {
@@ -35,6 +35,18 @@ describe('settings api', () => {
     expect(init.method).toBe('PATCH');
     expect(init.headers['Content-Type']).toBe('application/json');
     expect(JSON.parse(init.body)).toEqual({ name: 'x' });
+  });
+  it('DELETE 删除模型并接受 204 空响应', async () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(deleteModel(7)).resolves.toBeUndefined();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:4321/api/v1/settings/models/7');
+    expect(init.method).toBe('DELETE');
+    expect(init.body).toBeUndefined();
+  });
+  it('DELETE 冲突响应使用服务端 message 文案', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ message: '该模型正被 Agent 引用' }), { status: 409 }));
+    await expect(deleteModel(7)).rejects.toMatchObject({ status: 409, message: '该模型正被 Agent 引用' });
   });
   it('错误响应转成 SettingsApiError，带服务端文案和字段', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: '显示名不能为空', field: 'name' }), { status: 400 }));

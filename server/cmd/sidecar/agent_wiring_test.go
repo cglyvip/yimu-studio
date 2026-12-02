@@ -48,13 +48,17 @@ type e2e struct {
 func setupE2E(t *testing.T, baseDomain, key string) e2e {
 	t.Helper()
 	conn := dbtest.Open(t)
-	for _, q := range []string{
-		`INSERT INTO model_configs (type, name, model_id, base_path, request_template) VALUES ('text','a','canvas-agent-gpt-5.5','/v1/chat/completions','{}')`,
-		`INSERT INTO model_configs (type, name, model_id, base_path, request_template) VALUES ('text','b','doubao-seed-2-0-lite-260428','/v1/chat/completions','{}')`,
-	} {
-		if _, err := conn.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+	// 合成的用户模型故意取得新库首个 ID（1）：即使与旧工具 seed 的 source_model_id
+	// 碰撞，Agent wiring 也不能因此把固定内置工具目录写回开放版数据库。
+	if _, err := conn.Exec(`INSERT INTO model_configs
+		(type, name, model_id, base_path, request_template, enabled, user_created)
+		VALUES ('text', 'E2E planner', 'e2e-synthetic-planner', '/v1/chat/completions', '{}', 1, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO agent_backbone_models
+		(alias, provider, model_name, role, is_active)
+		VALUES ('E2E planner', 'openai', 'e2e-synthetic-planner', 'planner', 1)`); err != nil {
+		t.Fatal(err)
 	}
 	if baseDomain != "" {
 		_, _ = conn.Exec(`INSERT INTO settings ("key", value) VALUES ('base_domain', ?), ('upstream_api_key', ?)`, baseDomain, key)
@@ -69,6 +73,16 @@ func setupE2E(t *testing.T, baseDomain, key string) e2e {
 	w, err := wireAgent(ctx, agentWiringDeps{DB: conn})
 	if err != nil {
 		t.Fatal(err)
+	}
+	var tools, backbones int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM agent_tools`).Scan(&tools); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM agent_backbone_models`).Scan(&backbones); err != nil {
+		t.Fatal(err)
+	}
+	if tools != 0 || backbones != 1 {
+		t.Fatalf("wiring must preserve the synthetic planner without reseeding fixed Agent data: tools=%d backbones=%d", tools, backbones)
 	}
 	h := apphttp.NewRouter(apphttp.Deps{
 		Auth:  localauth.Config{Token: e2eToken, AllowedOrigins: []string{"http://localhost:5173"}},
@@ -180,7 +194,7 @@ func TestAgentE2E_MissingUpstreamConfigEndsAction(t *testing.T) {
 	}
 }
 
-// 写接口不注册（Agent 模型写死为内置值），只读列表仍在。
+// 写接口不注册；只读列表仍在。
 func TestAgentE2E_AdminBackboneWritesNotRegistered(t *testing.T) {
 	e := setupE2E(t, "http://unused", "k")
 	if out := e.do(t, "GET", "/api/v1/admin/agent/backbone-models", ``); out["data"] == nil {
@@ -190,7 +204,7 @@ func TestAgentE2E_AdminBackboneWritesNotRegistered(t *testing.T) {
 		{"PUT", "/api/v1/admin/agent/backbone-models/1"},
 		{"POST", "/api/v1/admin/agent/backbone-models/1/reset"},
 	} {
-		req, _ := nethttp.NewRequest(c.method, e.srv.URL+c.path, strings.NewReader(`{"model_name":"doubao-seed-2-0-lite-260428"}`))
+		req, _ := nethttp.NewRequest(c.method, e.srv.URL+c.path, strings.NewReader(`{"model_name":"e2e-synthetic-planner"}`))
 		req.Header.Set("Authorization", "Bearer "+e2eToken)
 		resp, err := nethttp.DefaultClient.Do(req)
 		if err != nil {

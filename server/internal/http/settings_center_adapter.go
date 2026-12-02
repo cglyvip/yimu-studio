@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"sort"
@@ -360,13 +361,74 @@ func valueAt(doc any, segs []string) (any, bool) {
 }
 
 // backboneAgentModels 列出 Agent 大模型，只供模型中心的“被引用”标注使用。
-// Agent 模型写死为内置值：没有切换和恢复默认。
+// roles 非 nil 时还提供角色模型设置的读写（见 settings_agent_models_handlers.go）。
 type backboneAgentModels struct {
-	list func() ([]agent.BackboneModel, error)
+	list   func() ([]agent.BackboneModel, error)
+	roles  agent.RoleSettingsRepo
+	tools  agent.AgentToolsRepo
+	models models.Repository
 }
 
 func NewBackboneAgentModels(repo agent.BackboneRepo) AgentModelService {
-	return &backboneAgentModels{list: repo.List}
+	// 用类型断言取可选能力，不给 agent.BackboneRepo 加方法，既有实现和测试桩不受影响。
+	roles, _ := repo.(agent.RoleSettingsRepo)
+	return &backboneAgentModels{list: repo.List, roles: roles}
+}
+
+func NewBackboneAgentModelsWithTools(repo agent.BackboneRepo, tools agent.AgentToolsRepo, modelRepos ...models.Repository) AgentDynamicToolService {
+	roles, _ := repo.(agent.RoleSettingsRepo)
+	var modelRepo models.Repository
+	if len(modelRepos) > 0 {
+		modelRepo = modelRepos[0]
+	}
+	return &backboneAgentModels{list: repo.List, roles: roles, tools: tools, models: modelRepo}
+}
+
+func (a *backboneAgentModels) ListModelTools() ([]AgentDynamicToolItem, error) {
+	if a.tools == nil {
+		return nil, nil
+	}
+	rows, err := a.tools.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AgentDynamicToolItem, 0, len(rows))
+	for _, row := range rows {
+		if row.SourceModelID <= 0 || a.models == nil {
+			continue
+		}
+		m, err := a.models.GetByID(row.SourceModelID)
+		if err != nil {
+			continue
+		}
+		out = append(out, AgentDynamicToolItem{ModelID: m.ModelID, DisplayName: row.DisplayName, Generated: row.ToolName == fmt.Sprintf("generate_%s_model_%d", row.Category, row.SourceModelID)})
+	}
+	return out, nil
+}
+
+func (a *backboneAgentModels) CreateModelTool(modelID int64, modelType, displayName string) error {
+	if a.tools == nil || (modelType != "image" && modelType != "video") {
+		return nil
+	}
+	rows, err := a.tools.List()
+	if err != nil {
+		return err
+	}
+	name := fmt.Sprintf("generate_%s_model_%d", modelType, modelID)
+	for _, row := range rows {
+		if row.ToolName == name {
+			return nil
+		}
+	}
+
+	description := fmt.Sprintf("Generate %s using %s. Provide a prompt and optional generation inputs.", modelType, displayName)
+	schema := json.RawMessage(`{"prompt":{"type":"string","desc":"Generation prompt","required":true},"input":{"type":"array","desc":"Optional reference media URLs","required":false,"items":{"type":"string"}}}`)
+	_, err = a.tools.Create(agent.AgentToolRow{
+		ToolName: name, DisplayName: "Generate " + displayName, Category: modelType,
+		SourceModelID: modelID, ToolDescription: description, ParamsSchema: schema,
+		DefaultParams: json.RawMessage(`{}`), IsPublished: true,
+	})
+	return err
 }
 
 func (a *backboneAgentModels) ListAgentModels(context.Context) ([]AgentModelItem, error) {
@@ -376,6 +438,10 @@ func (a *backboneAgentModels) ListAgentModels(context.Context) ([]AgentModelItem
 	}
 	out := make([]AgentModelItem, 0, len(rows))
 	for _, r := range rows {
+		// 非活动骨干是用户已经解绑的历史记录，不应继续阻止模型删除。
+		if !r.IsActive {
+			continue
+		}
 		out = append(out, AgentModelItem{ID: r.ID, Role: r.Role, Alias: r.Alias, ModelName: r.ModelName})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

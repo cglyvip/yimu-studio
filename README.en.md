@@ -40,8 +40,8 @@ The video is a screen recording of the real Miaoju AI interface. Sample images a
 Miaoju AI is a desktop app for macOS and Windows. You place nodes on a canvas and connect them: uploaded images, videos, audio and text feed into AI image, video and audio generation nodes, and the results appear right on the canvas, ready to trim, crop, extend, upscale or pass to the next node.
 
 - **Your data stays on your machine.** Projects, assets and generations live in a local data directory. No account, no cloud sync.
-- **Bring your own models.** The app ships no model service. Point it at any gateway compatible with [New API](https://www.qqdao.com/), add your API key, and every built-in model works. Individual models can use their own upstream.
-- **AI assistants can drive the canvas.** A built-in agent understands the canvas, runs skills and creates nodes for you. The bundled `miaoju` CLI lets Claude Code, Codex and other coding assistants operate the canvas from a terminal.
+- **Bring your own models.** The app ships no model service or fixed model catalog. Configure your own API connections (Base URL and API key), then import or manually add the model IDs you use. Protocol compatibility depends on each upstream; existing models and settings are preserved on upgrade.
+- **AI assistants can drive the canvas.** A built-in agent understands the canvas, runs skills and creates nodes for you. Configure its text model roles from the text models you add; leave them unassigned if you do not need the agent. The bundled `miaoju` CLI lets Claude Code, Codex and other coding assistants operate the canvas from a terminal.
 
 ## How it compares to LibTV
 
@@ -51,7 +51,7 @@ Miaoju AI covers the same ground as LibTV and similar online AI video canvases: 
 |---|---|---|
 | How it runs | Web service, account required | Desktop app, no account |
 | Your assets | Stored in the platform's cloud | Stored only in a local data directory |
-| Models and cost | The platform's models at the platform's prices | Your own New API compatible gateway, your own models and pricing |
+| Models and cost | The platform's models at the platform's prices | Your own API connections, model IDs and pricing |
 | Source code | Closed | MIT licensed: change the code, add models, write skills |
 
 Miaoju AI is an independent open-source project and is not affiliated with LibTV or its operator.
@@ -92,8 +92,9 @@ The builds are not code-signed, so the OS will block the first launch. On macOS,
 ## Quick start
 
 1. Open the app. It creates an untitled project and opens the canvas.
-2. Open Settings → Model Center and enter your gateway URL (e.g. `https://example.com`, no `/v1`) and API key.
-3. Right-click the canvas → Add node → AI Image, write a prompt and generate.
+2. Open Settings → Model Center → Add API Connection; enter a name, Base URL, model-list path and API key. Import models from the catalog or add a model manually with its actual model ID and type.
+3. Edit the model to select its connection or set a per-model Base URL/API key and protocol/request path. Verify the upstream supports the endpoint you plan to use.
+4. Right-click the canvas → Add node → AI Image, write a prompt and generate.
 4. Connect the image to an AI Video node to animate it.
 
 The UI is currently in Chinese.

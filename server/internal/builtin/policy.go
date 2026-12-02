@@ -11,9 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-// 可改字段白名单。模型和每个内置配置各有一份 policy：只有命中某条规则模式的路径
-// 才允许修改，且新值必须通过该规则的校验。白名单之外的字段（请求/轮询模板、base_path、图片协议、
-// 计费、预设的结构字段……）对用户只读，升级时永远跟随新版种子。
+// 可编辑模型字段采用白名单和字段级校验；用户凭据及连接信息不属于此投影。
 
 // 内置配置的 key。
 const (
@@ -92,6 +90,14 @@ func (pl policy) Patterns() []string {
 }
 
 var modelPolicy = newPolicy(kindJSON,
+	ruleDef{"base_path", checkBasePath, nil},
+	ruleDef{"request_template", checkJSONValue, nil},
+	ruleDef{"polling_template", checkOptionalJSONValue, nil},
+	ruleDef{"billing_config", checkOptionalJSONValue, nil},
+	ruleDef{"image_input_format", checkImageInputFormat, nil},
+	ruleDef{"image_request_mode", checkAnyText, nil},
+	ruleDef{"admin_note", checkText, nil},
+	ruleDef{"price_note", checkText, nil},
 	ruleDef{"name", checkName, nil},
 	ruleDef{"enabled", checkBool, nil},
 	ruleDef{"hidden", checkBool, nil},
@@ -103,15 +109,18 @@ var modelPolicy = newPolicy(kindJSON,
 	ruleDef{"gen_control.modules.canvas.retryIntervalSec", checkInt(0, 600), nil},
 )
 
-// 五项画布配置写死为内置值：白名单为空 = 全只读。
-// 已有的 user_overrides 在合并时因找不到规则而作废（overlay），另见 apply.go 的 resetLockedSettings。
+// 三项画布配置允许用户绑定本机已配置的图片模型；其它内容保持只读。
+// 另两项完全只读，仍由 apply.go 的 resetLockedSettings 清理旧版遗留修改。
 var settingPolicies = map[string]policy{
 	SettingBaseDomain:         newPolicy(kindText, ruleDef{"$", checkBaseDomain, nil}),
-	SettingCanvasLightControl: newPolicy(kindJSON),
-	SettingCanvasMultiAngle:   newPolicy(kindJSON),
-	SettingGenImagePresets:    newPolicy(kindJSON),
-	SettingCanvasPostprocess:  newPolicy(kindJSON),
-	SettingCanvasScript:       newPolicy(kindJSON),
+	SettingCanvasLightControl: newPolicy(kindJSON, ruleDef{"models", checkModelList("image"), pruneModelList("image")}),
+	SettingCanvasMultiAngle:   newPolicy(kindJSON, ruleDef{"models", checkModelList("image"), pruneModelList("image")}),
+	SettingGenImagePresets:    newPolicy(kindJSON, ruleDef{"models", checkModelList("image"), pruneModelList("image")}),
+	SettingCanvasPostprocess: newPolicy(kindJSON,
+		ruleDef{"subtitleRemovalModels.*.modelId", checkConfiguredModel("video"), nil},
+		ruleDef{"upscaleModel", checkOptionalConfiguredModel("video"), nil},
+		ruleDef{"whiteModelModel", checkOptionalConfiguredModel("video"), nil}),
+	SettingCanvasScript: newPolicy(kindJSON, ruleDef{"modelCandidates.*.modelId", checkConfiguredModel("text"), nil}),
 }
 
 // locked 报告该配置是否没有任何可改字段（写死为内置值）。
@@ -130,6 +139,56 @@ func SettingEditableFields(key string) ([]string, bool) {
 }
 
 // ---- 校验函数 ----
+
+func checkAnyText(_ any, _ Path, v any, _ Catalog) error {
+	if _, ok := v.(string); !ok {
+		return errors.New("必须是文本")
+	}
+	return nil
+}
+
+func checkText(_ any, _ Path, v any, _ Catalog) error {
+	if _, ok := v.(string); !ok {
+		return errors.New("必须是文本")
+	}
+	return nil
+}
+func checkBasePath(_ any, _ Path, v any, _ Catalog) error {
+	s, ok := v.(string)
+	if !ok || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "?#") {
+		return errors.New("必须是以单个 / 开头的 API 路径")
+	}
+	return nil
+}
+func checkJSONValue(_ any, _ Path, v any, _ Catalog) error {
+	if _, ok := v.(map[string]any); !ok {
+		return errors.New("必须是 JSON 对象")
+	}
+	return nil
+}
+func checkOptionalJSONValue(_ any, _ Path, v any, _ Catalog) error {
+	if v == nil {
+		return nil
+	}
+	if _, ok := v.(map[string]any); !ok {
+		return errors.New("必须是 JSON 对象或 null")
+	}
+	return nil
+}
+func checkImageInputFormat(_ any, _ Path, v any, _ Catalog) error {
+	s, ok := v.(string)
+	if !ok || (s != "url" && s != "base64" && s != "data_uri") {
+		return errors.New("不支持的图片输入格式")
+	}
+	return nil
+}
+func checkImageRequestMode(_ any, _ Path, v any, _ Catalog) error {
+	s, ok := v.(string)
+	if !ok || (s != "json" && s != "multipart" && s != "openai_image_edits") {
+		return errors.New("不支持的图片请求模式")
+	}
+	return nil
+}
 
 func checkBool(_ any, _ Path, v any, _ Catalog) error {
 	if _, ok := v.(bool); !ok {
@@ -187,6 +246,66 @@ func checkUIDefault(doc any, p Path, v any, _ Catalog) error {
 		}
 	}
 	return errors.New("不在可选项中")
+}
+
+func checkModelList(typ string) checkFunc {
+	return func(_ any, _ Path, v any, cat Catalog) error {
+		arr, ok := v.([]any)
+		if !ok {
+			return errors.New("必须是模型列表")
+		}
+		seen := map[string]bool{}
+		for _, item := range arr {
+			id, ok := item.(string)
+			if !ok || id == "" {
+				return errors.New("模型标识无效")
+			}
+			if seen[id] {
+				return errors.New("模型标识重复")
+			}
+			seen[id] = true
+			if got, exists := cat[id]; !exists || got != typ {
+				return fmt.Errorf("模型 %s 不存在或类型不匹配", id)
+			}
+		}
+		return nil
+	}
+}
+func checkConfiguredModel(typ string) checkFunc {
+	return func(_ any, _ Path, v any, cat Catalog) error {
+		id, ok := v.(string)
+		if !ok || id == "" {
+			return errors.New("模型标识无效")
+		}
+		if got, exists := cat[id]; !exists || got != typ {
+			return fmt.Errorf("模型 %s 不存在或类型不匹配", id)
+		}
+		return nil
+	}
+}
+func checkOptionalConfiguredModel(typ string) checkFunc {
+	return func(doc any, p Path, v any, cat Catalog) error {
+		if v == nil || v == "" {
+			return nil
+		}
+		return checkConfiguredModel(typ)(doc, p, v, cat)
+	}
+}
+func pruneModelList(typ string) pruneFunc {
+	return func(_ any, _ Path, user any, cat Catalog) (any, bool) {
+		arr, ok := user.([]any)
+		if !ok {
+			return nil, false
+		}
+		out := make([]any, 0, len(arr))
+		for _, item := range arr {
+			id, ok := item.(string)
+			if ok && cat[id] == typ {
+				out = append(out, id)
+			}
+		}
+		return out, true
+	}
 }
 
 func checkBaseDomain(_ any, _ Path, v any, _ Catalog) error {
@@ -330,6 +449,21 @@ func modelDoc(mp modelParts) (any, error) {
 		"sort_order":  json.Number(strconv.Itoa(mp.SortOrder)),
 		"ui_schema":   nil,
 		"gen_control": nil,
+		"base_path":   mp.BasePath, "request_template": mp.RequestTemplate,
+		"polling_template": nil, "billing_config": nil,
+		"image_input_format": mp.ImageInputFormat, "image_request_mode": mp.ImageRequestMode,
+		"admin_note": mp.AdminNote, "price_note": mp.PriceNote,
+	}
+	for col, raw := range map[string]*string{"request_template": &mp.RequestTemplate, "polling_template": mp.PollingTemplate, "billing_config": mp.BillingConfig} {
+		if raw == nil || strings.TrimSpace(*raw) == "" {
+			doc[col] = map[string]any{}
+			continue
+		}
+		v, err := decodeJSON([]byte(*raw))
+		if err != nil {
+			return nil, fmt.Errorf("%s 不是合法 JSON: %w", col, err)
+		}
+		doc[col] = v
 	}
 	for col, raw := range map[string]*string{"ui_schema": mp.UISchema, "gen_control": mp.GenControl} {
 		if raw == nil {
@@ -383,6 +517,37 @@ func partsFromDoc(doc any, seed modelParts, overrides []string) (modelParts, err
 			return modelParts{}, errors.New("sort_order 类型错误")
 		}
 		out.SortOrder = int(i)
+	}
+	for field, dst := range map[string]*string{"base_path": &out.BasePath, "image_input_format": &out.ImageInputFormat, "image_request_mode": &out.ImageRequestMode, "admin_note": &out.AdminNote, "price_note": &out.PriceNote} {
+		if has(field) {
+			s, ok := m[field].(string)
+			if !ok {
+				return modelParts{}, fmt.Errorf("%s 类型错误", field)
+			}
+			*dst = s
+		}
+	}
+	for field, dst := range map[string]*string{"request_template": &out.RequestTemplate} {
+		if has(field) {
+			raw, err := encodeJSONLike(m[field], *dst)
+			if err != nil {
+				return modelParts{}, err
+			}
+			*dst = raw
+		}
+	}
+	for field, dst := range map[string]**string{"polling_template": &out.PollingTemplate, "billing_config": &out.BillingConfig} {
+		if has(field) {
+			if m[field] == nil {
+				*dst = nil
+				continue
+			}
+			raw, err := encodeJSON(m[field])
+			if err != nil {
+				return modelParts{}, err
+			}
+			*dst = &raw
+		}
 	}
 	for col, dst := range map[string]**string{"ui_schema": &out.UISchema, "gen_control": &out.GenControl} {
 		if !hasUnder(col) {

@@ -97,8 +97,8 @@ func (m *memBackbone) List() ([]agent.BackboneModel, error) {
 }
 func TestBackboneAgentModelsAdapter(t *testing.T) {
 	mem := &memBackbone{rows: map[int64]agent.BackboneModel{
-		2: {ID: 2, Role: "executor", Alias: "子Agent", ModelName: "b"},
-		1: {ID: 1, Role: "planner", Alias: "主Agent", ModelName: "a"},
+		2: {ID: 2, Role: "executor", Alias: "子Agent", ModelName: "b", IsActive: true},
+		1: {ID: 1, Role: "planner", Alias: "主Agent", ModelName: "a", IsActive: true},
 	}}
 	a := &backboneAgentModels{list: mem.List}
 	items, err := a.ListAgentModels(context.Background())

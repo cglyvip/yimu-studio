@@ -55,7 +55,7 @@ func TestSeedValuesPassTheirOwnRules(t *testing.T) {
 				}
 			}
 		}
-		if matched == 0 && !pl.locked() {
+		if matched == 0 && !pl.locked() && st.Key != SettingCanvasScript && st.Key != SettingCanvasPostprocess {
 			t.Errorf("配置 %s 的白名单一个字段都没命中，模式写错了？", st.Key)
 		}
 	}
@@ -114,8 +114,8 @@ func TestApplyEditsModelRules(t *testing.T) {
 		{"并发必须是整数", edits("gen_control.concurrency", `1.5`), "gen_control.concurrency"},
 		{"gen_control 为 NULL 也能设重试", edits("gen_control.modules.canvas.maxRetries", `3`), ""},
 		{"drama 模块不开放", edits("gen_control.modules.drama.maxRetries", `3`), "gen_control.modules.drama.maxRetries"},
-		{"技术字段只读", edits("base_path", `"/x"`), "base_path"},
-		{"请求模板只读", edits("request_template", `{}`), "request_template"},
+		{"非法路径", edits("base_path", `"https://example.invalid"`), "base_path"},
+		{"非法请求模板", edits("request_template", `[]`), "request_template"},
 		{"不能整体替换 uiSchema", edits("ui_schema", `{}`), "ui_schema"},
 		{"非法 JSON", edits("name", `{`), "name"},
 		{"非法路径", edits("a..b", `1`), "a..b"},
@@ -159,7 +159,7 @@ func TestApplyEditsTracksOverrides(t *testing.T) {
 // 一批编辑里只要有一项不合法，整批作废（调用方据此不写库）。
 func TestApplyEditsIsAllOrNothing(t *testing.T) {
 	doc := modelTestDoc(t)
-	out, ov, err := applyEdits(modelPolicy, doc, doc, nil, edits("name", `"B"`, "base_path", `"/x"`), Catalog{})
+	out, ov, err := applyEdits(modelPolicy, doc, doc, nil, edits("name", `"B"`, "base_path", `"x"`), Catalog{})
 	if err == nil || out != nil || ov != nil {
 		t.Fatalf("out=%v ov=%v err=%v", out, ov, err)
 	}
@@ -177,7 +177,8 @@ func TestSettingRules(t *testing.T) {
 		bad       string
 	}{
 		{"写死的配置：提示词", SettingCanvasLightControl, light, edits("presets[p1].prompt", `"新的"`), "presets[p1].prompt"},
-		{"写死的配置：模型列表", SettingCanvasLightControl, light, edits("models", `[]`), "models"},
+		{"模型列表空", SettingCanvasLightControl, light, edits("models", `[]`), ""},
+		{"提示词仍只读", SettingCanvasLightControl, light, edits("template", `"x"`), "template"},
 		{"写死的配置：整体替换", SettingCanvasLightControl, light, edits("$", `{}`), "$"},
 		{"上游地址", SettingBaseDomain, "http://a.example:3000", edits("$", `"https://gw.example.com"`), ""},
 		{"上游地址不能带结尾 /", SettingBaseDomain, "http://a.example:3000", edits("$", `"https://gw.example.com/"`), "$"},

@@ -1,10 +1,13 @@
 package http
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/agent"
 )
 
 type modelViewResp struct {
@@ -54,6 +57,41 @@ func TestCreateUserModelFromTemplate(t *testing.T) {
 		"templateId": e.ids["gpt-image-2"], "name": "重复", "modelId": "custom-image",
 	}); code != 400 {
 		t.Fatalf("重复标识应被拒绝: %d %s", code, body)
+	}
+}
+
+func TestCreateUserModelCreatesPublishedGenericAgentToolAndDeleteCascades(t *testing.T) {
+	e := newSCEnv(t)
+	code, body := e.do("POST", "/models", map[string]any{"templateId": e.ids["gpt-image-2"], "name": "动态视频", "type": "image", "modelId": "generic-image"})
+	if code != 201 {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	m := decodeTo[settingsModelView](t, body)
+	rows, err := e.tools.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *agent.AgentToolRow
+	for i := range rows {
+		if rows[i].SourceModelID == m.ID {
+			found = &rows[i]
+		}
+	}
+	if found == nil || !found.IsPublished || found.ToolName != fmt.Sprintf("generate_image_model_%d", m.ID) {
+		t.Fatalf("generic published tool missing: %+v", found)
+	}
+	var schema map[string]agent.ParameterSpec
+	if err := json.Unmarshal(found.ParamsSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !schema["prompt"].Required || schema["input"].Type != "array" {
+		t.Fatalf("unsafe/incorrect generic schema: %+v", schema)
+	}
+	if code, body := e.do("DELETE", fmt.Sprintf("/models/%d", m.ID), nil); code != 204 {
+		t.Fatalf("delete after owned tool: %d %s", code, body)
+	}
+	if _, err := e.tools.Get(found.ID); err == nil {
+		t.Fatal("model delete should cascade tool delete")
 	}
 }
 

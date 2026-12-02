@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import {
-  Alert, App as AntApp, Button, Card, Collapse, Descriptions, Drawer, Form, Input, InputNumber, Segmented, Select, Space, Switch, Table, Tag, Tooltip, Typography,
+  Alert, App as AntApp, Button, Card, Collapse, Descriptions, Drawer, Form, Input, InputNumber, Popconfirm, Segmented, Select, Space, Switch, Table, Tag, Tooltip, Typography,
 } from 'antd';
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
-import { createModel, errorText, listConnections, listModels, patchModel, restoreModel, SettingsApiError, testModelConnections, type ModelConnectionResult, type ModelPatch, type ModelType, type ModelView } from '../api';
+import { createModel, deleteModel, errorText, listConnections, listModels, patchModel, SettingsApiError, testModelConnections, type ModelConnectionResult, type ModelPatch, type ModelType, type ModelView } from '../api';
 import { invalidateAfterSettingsChange } from '../invalidate';
 import { ReadonlyJson } from '../components/ReadonlyJson';
 import { UpstreamCard } from '../components/UpstreamCard';
-import { RestoreDefaultButton } from '../components/RestoreDefaultButton';
+import { AgentModelsCard } from '../components/AgentModelsCard';
 import { BASE_URL_HINT } from '../components/hints';
 import { CONNECTIONS_QUERY_KEY, ConnectionsCard } from '../components/ConnectionsCard';
 import { CatalogImportDrawer } from '../components/CatalogImportDrawer';
@@ -32,7 +32,7 @@ export function ModelCenterPage() {
   const { data: connections = [], isLoading: connectionsLoading, error: connectionsError, refetch: refreshConnections } = useQuery({
     queryKey: CONNECTIONS_QUERY_KEY, queryFn: listConnections,
   });
-  const catalogConnection = connections.find((connection) => connection.id === importing && !connection.preset);
+  const catalogConnection = connections.find((connection) => connection.id === importing);
   const connectionNames = new Map(connections.map((connection) => [connection.id, connection.name]));
 
   const replace = (m: ModelView) => {
@@ -63,17 +63,15 @@ export function ModelCenterPage() {
     },
     onSettled: () => patch.reset(),
   });
-  const restore = useMutation({
-    mutationFn: (id: number) => restoreModel(id),
-    onSuccess: (m) => {
-      replace(m);
-      message.success('已恢复默认');
-      form.setFieldValue('upstreamApiKey', '');
-      setEditing((cur) => (cur && cur.id === m.id ? null : cur));
+  const removeModel = useMutation({
+    mutationFn: deleteModel,
+    onSuccess: (_result, id) => {
+      qc.setQueryData<ModelView[]>(['settings-models'], (old = []) => old.filter((model) => model.id !== id));
+      invalidateAfterSettingsChange(qc);
+      message.success('模型已删除');
     },
     onError: (e) => message.error(errorText(e)),
   });
-
   const testConn = useMutation({
     mutationFn: testModelConnections,
     onSuccess: (r) => setConnResults(Object.fromEntries(r.results.map((x) => [x.id, x]))),
@@ -82,7 +80,7 @@ export function ModelCenterPage() {
 
   const openEditor = (m: ModelView) => {
     setEditing(m);
-    // 先清空：保存成功 / 恢复默认后编辑框是直接关掉的（没走 closeEditor），store 里还留着上一个
+    // 先清空：保存成功后编辑框是直接关掉的（没走 closeEditor），store 里还留着上一个
     // 模型的值；setFieldsValue 对 uiDefaults 是深合并，上一个模型有、这个模型没有默认值的参数
     // 会原样留下，显示在表单里并被当成改动写进这个模型的补丁。
     form.resetFields();
@@ -137,7 +135,7 @@ export function ModelCenterPage() {
 
   const rows = filterModels(data, type, keyword);
   const upstreamMode = Form.useWatch('upstreamMode', form);
-  const selectableConnections = connections.filter((connection) => !connection.preset);
+  const selectableConnections = connections;
   const connectionOptions = selectableConnections.map(({ id, name }) => ({ value: id, label: name }));
   if (editing?.connectionId && !connectionNames.has(editing.connectionId)) {
     connectionOptions.push({ value: editing.connectionId, label: editing.connectionId });
@@ -164,6 +162,7 @@ export function ModelCenterPage() {
           loading={isLoading}
           dataSource={rows}
           pagination={false}
+          locale={{ emptyText: '尚未配置模型' }}
           size="middle"
           columns={[
             {
@@ -231,15 +230,26 @@ export function ModelCenterPage() {
             },
             {
               title: '操作',
-              width: 170,
-              render: (_, m) => (
-                <Space>
-                  <Button size="small" onClick={() => openEditor(m)}>
-                    编辑
-                  </Button>
-                  <RestoreDefaultButton onConfirm={() => restore.mutate(m.id)} disabled={m.source === 'user' || m.modifiedFields.length === 0} />
-                </Space>
-              ),
+              width: 220,
+              render: (_, m) => {
+                const removeButton = <Button size="small" danger loading={removeModel.isPending && removeModel.variables === m.id}
+                  disabled={removeModel.isPending || m.references.length > 0}>删除模型</Button>;
+                return (
+                  <Space>
+                    <Button size="small" onClick={() => openEditor(m)}>编辑</Button>
+                    {m.references.length > 0 ? (
+                      <Tooltip title={`请先在以下配置中解绑后再删除：${m.references.join('、')}`}>
+                        <span>{removeButton}</span>
+                      </Tooltip>
+                    ) : (
+                      <Popconfirm title={`确定永久删除“${m.name}”？删除后无法通过恢复默认找回。`} okText="删除" cancelText="取消"
+                        onConfirm={() => removeModel.mutate(m.id)}>
+                        {removeButton}
+                      </Popconfirm>
+                    )}
+                  </Space>
+                );
+              },
             },
           ]}
         />
@@ -295,58 +305,52 @@ export function ModelCenterPage() {
                     <InputNumber min={0} max={600} />
                   </Form.Item>
                 </Space>
-                {editing.preset ? <Typography.Paragraph type="secondary">Agnes 上游由 API 连接中的 Agnes 配置管理。</Typography.Paragraph> : <>
-                   <Typography.Title level={5}>独立上游</Typography.Title>
-                  <Form.Item name="upstreamMode" extra="请选择这个模型调用的上游服务。">
-                    <Segmented options={[
-                      { value: 'global', label: '使用全局' },
-                      { value: 'connection', label: '使用 API 连接' },
-                      { value: 'custom', label: '单独配置' },
-                    ]} />
+                <Typography.Title level={5}>上游服务</Typography.Title>
+                <Form.Item name="upstreamMode" extra="请选择这个模型调用的上游服务。">
+                  <Segmented options={[
+                    { value: 'global', label: '使用全局' },
+                    { value: 'connection', label: '使用 API 连接' },
+                    { value: 'custom', label: '单独配置' },
+                  ]} />
+                </Form.Item>
+                {upstreamMode === 'connection' && (
+                  <Form.Item name="connectionId" label="API 连接" rules={[{ required: true, message: '请选择 API 连接' }]}>
+                    <Select showSearch optionFilterProp="label" options={connectionOptions} loading={connectionsLoading}
+                      placeholder={connections.length ? '选择已有连接' : '请先在模型中心添加连接'} />
                   </Form.Item>
-                  {upstreamMode === 'connection' && (
-                    <Form.Item name="connectionId" label="API 连接" rules={[{ required: true, message: '请选择 API 连接' }]}>
-                      <Select showSearch optionFilterProp="label" options={connectionOptions} loading={connectionsLoading}
-                        placeholder={connections.length ? '选择已有连接' : '请先在模型中心添加连接'} />
-                    </Form.Item>
-                  )}
-                  {upstreamMode !== 'global' && upstreamMode && (editing.upstreamModelId || editing.modelId).startsWith('doubao-seedance') && (
-                    <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={SEEDANCE_HINT} />
-                  )}
-                  {upstreamMode === 'custom' && (
-                    <>
-                      <Form.Item
-                        label="上游地址"
-                        name="upstreamBaseUrl"
-                        extra={BASE_URL_HINT}
-                        dependencies={['upstreamMode', 'upstreamApiKey']}
+                )}
+                {upstreamMode !== 'global' && upstreamMode && (editing.upstreamModelId || editing.modelId).startsWith('doubao-seedance') && (
+                  <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={SEEDANCE_HINT} />
+                )}
+                {upstreamMode === 'custom' && (
+                  <>
+                    <Form.Item
+                      label="上游地址"
+                      name="upstreamBaseUrl"
+                      extra={BASE_URL_HINT}
+                      dependencies={['upstreamMode', 'upstreamApiKey']}
                       rules={[{ validator: () => { const err = upstreamFieldErrors(editing, form.getFieldsValue()).baseUrl; return err ? Promise.reject(new Error(err)) : Promise.resolve(); } }]}
-                      >
-                        <Input placeholder="例如 https://your-gateway.example.com" autoComplete="off" />
-                      </Form.Item>
-                      <Form.Item
-                        label="API Key"
-                        name="upstreamApiKey"
-                        dependencies={['upstreamMode', 'upstreamBaseUrl']}
+                    >
+                      <Input placeholder="例如 https://your-gateway.example.com" autoComplete="off" />
+                    </Form.Item>
+                    <Form.Item
+                      label="API Key"
+                      name="upstreamApiKey"
+                      dependencies={['upstreamMode', 'upstreamBaseUrl']}
                       rules={[{ validator: () => { const err = upstreamFieldErrors(editing, form.getFieldsValue()).apiKey; return err ? Promise.reject(new Error(err)) : Promise.resolve(); } }]}
-                        extra={editing.upstream?.configured ? <span>当前：{editing.upstream.apiKeyMasked}</span> : '尚未设置。Key 加密保存在本机 data.db 中。'}
-                      >
-                        <Input.Password placeholder={editing.upstream?.configured ? '留空则保留已保存的 Key' : 'sk-...'} autoComplete="new-password" />
-                      </Form.Item>
-                    </>
-                  )}
-                  {editing.source === 'user' && (
-                    <>
-                      <Form.Item name="upstreamModelId" label="上游 Model ID" extra="修改时，本地 Model ID 和画布上的引用保持不变。"
-                        rules={[{ required: true, whitespace: true, message: '请输入上游 Model ID' }]}>
-                        <Input autoComplete="off" />
-                      </Form.Item>
-                      <Collapse style={{ marginTop: 8 }} items={[{
-                        key: 'protocol', label: '编辑接口协议', children: <ModelProtocolFields />,
-                      }]} />
-                    </>
-                  )}
-                 </>}
+                      extra={editing.upstream?.configured ? <span>当前：{editing.upstream.apiKeyMasked}</span> : '尚未设置。Key 加密保存在本机 data.db 中。'}
+                    >
+                      <Input.Password placeholder={editing.upstream?.configured ? '留空则保留已保存的 Key' : 'sk-...'} autoComplete="new-password" />
+                    </Form.Item>
+                  </>
+                )}
+                <Form.Item name="upstreamModelId" label="上游 Model ID" extra="修改时，本地 Model ID 和画布上的引用保持不变。"
+                  rules={[{ required: true, whitespace: true, message: '请输入上游 Model ID' }]}>
+                  <Input autoComplete="off" />
+                </Form.Item>
+                <Collapse style={{ marginTop: 8 }} items={[{
+                  key: 'protocol', label: '编辑接口协议', children: <ModelProtocolFields />,
+                }]} />
               </Form>
               <Collapse
                 style={{ marginTop: 8 }}
@@ -379,6 +383,7 @@ export function ModelCenterPage() {
           )}
         </Drawer>
       </Card>
+      <AgentModelsCard models={data} />
     </Space>
   );
 }

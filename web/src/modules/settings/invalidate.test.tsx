@@ -46,8 +46,10 @@ describe('设置页与画布共用全局 queryClient', () => {
 
   it('设置页查询保持不重试、不随窗口聚焦刷新', () => {
     render(<SettingsModal />);
-    const d = queryClient.getQueryDefaults(['settings-models']);
-    expect(d).toMatchObject({ retry: false, refetchOnWindowFocus: false });
+    for (const key of ['settings-models', 'settings-agent-models']) {
+      const defaults = queryClient.getQueryDefaults([key]);
+      expect(defaults).toMatchObject({ retry: false, refetchOnWindowFocus: false });
+    }
   });
 
   it('失效清单覆盖画布侧全部依赖设置的 key', () => {

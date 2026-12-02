@@ -24,6 +24,12 @@ describe('buildUpstreamUpdate', () => {
 });
 
 describe('UpstreamCard Key 不残留', () => {
+  it('不再提供恢复固定供应商默认地址的操作', async () => {
+    render(<QueryClientProvider client={new QueryClient()}><AntApp><UpstreamCard /></AntApp></QueryClientProvider>);
+    await screen.findByDisplayValue('http://a');
+    expect(screen.queryByRole('button', { name: /恢复默认地址/ })).toBeNull();
+  });
+
   it('保存成功后 mutation 缓存里搜不到明文 Key，输入框已清空', async () => {
     mocks.update.mockResolvedValue(general);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

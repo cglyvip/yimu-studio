@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/agent"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/db/dbtest"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/settings"
@@ -122,6 +123,7 @@ type scEnv struct {
 	dataDir     string
 	ids         map[string]int64
 	objectStore ObjectStoreProber
+	tools       agent.AgentToolsRepo
 }
 
 const (
@@ -136,7 +138,7 @@ const (
 func newSCEnv(t *testing.T) *scEnv {
 	t.Helper()
 	conn := dbtest.Open(t)
-	e := &scEnv{t: t, settings: settings.NewSQLiteRepository(conn), models: models.NewSQLiteRepository(conn), dataDir: t.TempDir(), ids: map[string]int64{}}
+	e := &scEnv{t: t, settings: settings.NewSQLiteRepository(conn), models: models.NewSQLiteRepository(conn), dataDir: t.TempDir(), ids: map[string]int64{}, tools: agent.NewAgentToolsRepo(conn)}
 	e.settingEdit = &fakeSettingEdit{repo: e.settings, defaults: map[string]string{}, modified: map[string]bool{}, reject: map[string]error{}}
 	e.modelEdit = &fakeModelEdit{repo: e.models, defaults: map[int64]models.ModelConfig{}, modified: map[int64][]string{}}
 
@@ -188,7 +190,8 @@ func (e *scEnv) deps() SettingsCenterDeps {
 	return SettingsCenterDeps{
 		Settings: e.settings, Models: e.models, ModelUpstream: e.models,
 		ModelEdit: e.modelEdit, SettingEdit: e.settingEdit, Agent: e.agent,
-		DataDir: e.dataDir, Version: "9.9.9", ObjectStore: e.objectStore,
+		DynamicTools: &backboneAgentModels{list: func() ([]agent.BackboneModel, error) { return nil, nil }, tools: e.tools, models: e.models},
+		DataDir:      e.dataDir, Version: "9.9.9", ObjectStore: e.objectStore,
 	}
 }
 

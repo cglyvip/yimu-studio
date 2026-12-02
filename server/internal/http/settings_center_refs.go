@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// settingsConfigKeys 是五项内置画布配置（settings 表的 key）。写死为内置值、设置页不展示，
-// 这里只用于模型中心标注模型被哪些配置引用（modelReferences）。
+// settingsConfigKeys 是画布配置（settings 表的 key），供模型中心标注模型被哪些配置引用；
+// 配置本身由画布功能管理，不在模型中心直接编辑。
 var settingsConfigKeys = []string{
 	"canvas_postprocess_config",
 	"gen_image_prompt_presets",

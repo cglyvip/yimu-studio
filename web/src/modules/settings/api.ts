@@ -37,7 +37,7 @@ async function request<T>(method: 'GET' | 'PUT' | 'PATCH' | 'POST' | 'DELETE', p
     data = null;
   }
   if (!resp.ok) {
-    throw new SettingsApiError(resp.status, data?.error ?? `请求失败（HTTP ${resp.status}）`, data?.field);
+    throw new SettingsApiError(resp.status, data?.message ?? data?.error ?? `请求失败（HTTP ${resp.status}）`, data?.field);
   }
   return data as T;
 }
@@ -187,6 +187,9 @@ export type ModelCreate = { name: string; templateId?: number; connectionId?: st
 );
 export const createModel = (input: ModelCreate) => request<ModelView>('POST', '/models', input);
 export const patchModel = (id: number, p: ModelPatch) => request<ModelView>('PATCH', `/models/${id}`, p);
+export async function deleteModel(id: number): Promise<void> {
+  await request<void>('DELETE', `/models/${id}`);
+}
 export const restoreModel = (id: number) => request<ModelView>('POST', `/models/${id}/restore-default`);
 export interface ModelConnectionResult {
   id: number;
@@ -196,6 +199,24 @@ export interface ModelConnectionResult {
 }
 /** 一次测试全部模型的连接。 */
 export const testModelConnections = () => request<{ results: ModelConnectionResult[] }>('POST', '/models/test-connection');
+
+// ---- Agent 角色模型 ----
+export type AgentModelRole = 'planner' | 'subagent_vision' | 'subagent_video' | 'subagent_audio' | 'utility';
+export interface AgentModelRoleConfig {
+  role: AgentModelRole;
+  modelId: string | null;
+  temperature?: number | null;
+  maxOutputTokens?: number | null;
+}
+export interface AgentModelsView {
+  roles: AgentModelRoleConfig[];
+}
+export type AgentModelRoleUpdate = Pick<AgentModelRoleConfig, 'role' | 'modelId'> & Partial<Omit<AgentModelRoleConfig, 'role' | 'modelId'>>;
+export interface AgentModelsUpdate {
+  roles: AgentModelRoleUpdate[];
+}
+export const getAgentModels = () => request<AgentModelsView>('GET', '/agent-models');
+export const updateAgentModels = (input: AgentModelsUpdate) => request<AgentModelsView>('PUT', '/agent-models', input);
 
 // ---- Tauri 壳 ----
 export interface DataDirStatus {

@@ -46,12 +46,12 @@ func TestServiceUpdateModel(t *testing.T) {
 	}
 }
 
-// Review Focus 5：一批编辑里夹带技术字段 → 整批拒绝，库不变。
-func TestServiceUpdateModelRejectsTechnicalFieldAtomically(t *testing.T) {
+// 一批编辑里夹带独立凭据字段 → 整批拒绝，库不变。
+func TestServiceUpdateModelRejectsSecretFieldAtomically(t *testing.T) {
 	svc, conn := svcFixture(t, svcSeedV1(t))
-	_, err := svc.UpdateModel(context.Background(), "img-a", edits("name", `"改了"`, "base_path", `"/evil"`))
+	_, err := svc.UpdateModel(context.Background(), "img-a", edits("name", `"改了"`, "upstream_api_key", `"secret"`))
 	var ve *ValidationError
-	if !errors.As(err, &ve) || ve.Path != "base_path" {
+	if !errors.As(err, &ve) || ve.Path != "upstream_api_key" {
 		t.Fatalf("err=%v", err)
 	}
 	r := modelByID(t, conn, "img-a")
@@ -95,14 +95,15 @@ func TestServiceRestoreModelDefault(t *testing.T) {
 	}
 }
 
-// 写死的配置：任何字段都写不进去，库不变。
+// 除模型绑定外其他配置：不能写入，库不变。
 func TestServiceUpdateSetting(t *testing.T) {
 	svc, conn := svcFixture(t, svcSeedV1(t))
 	ctx := context.Background()
 	before := settingByKey(t, conn, SettingCanvasLightControl)
 	for name, kv := range map[string][]string{
-		"提示词":  {"presets[p1].prompt", `"我的提示词"`},
-		"模型列表": {"models", `["img-b","img-a"]`},
+		"提示词":   {"presets[p1].prompt", `"我的提示词"`},
+		"提示词模板": {"template", `"changed"`}, "模型列表类型不符": {"models", `["text-model"]`}, "未知模型": {"models", `["missing"]`},
+
 		"结构字段": {"presets[p1].direction", `"top"`},
 	} {
 		var ve *ValidationError

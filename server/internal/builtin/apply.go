@@ -3,23 +3,120 @@ package builtin
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 )
 
-// Apply 把编译进二进制的种子合并进库。sidecar 每次启动在 db.Migrate 之后、
-// 开始监听之前调用一次。
+// Apply 把桌面端可保留的内置配置写入库。
 //
-// builtin_seed_state 里记录的哈希与本次种子相同就直接返回，不拿写锁。否则在一个写事务里完成全部合并：
-// 首次启动就是“与空库合并”，和升级走同一套算法；任何一步失败整体回滚、哈希不写入，下次启动重试。
+// 开放版首次启动不再导入编译进二进制的模型：模型目录、上游连接和 Agent
+// 角色绑定都由用户配置。已有库只把历史内置模型标记为用户模型，以便后续
+// 种子升级绝不覆盖或删除它们；已有设置原样保留，仅补齐缺失的内置配置。
+func InitializeOpenConfiguration(conn *sql.DB) error { return Apply(conn) }
+
 func Apply(conn *sql.DB) error {
 	s, err := Load()
 	if err != nil {
 		return fmt.Errorf("解析内置种子: %w", err)
 	}
-	return applySeed(context.Background(), conn, s)
+	return applyOpenSeed(context.Background(), conn, s)
 }
 
+func applyOpenSeed(ctx context.Context, conn *sql.DB, s *Seed) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// 旧版本已把模型写进库：整行（含 ID、连接、独立上游和用户字段）
+	// 都视为历史用户数据，只改变来源标记，阻断后续种子合并覆盖/删除。
+	// 空库没有匹配行，因此不会创建任何固定模型。
+	if _, err := tx.ExecContext(ctx, `UPDATE model_configs SET user_created = 1 WHERE user_created = 0`); err != nil {
+		return fmt.Errorf("保留历史模型: %w", err)
+	}
+	// 旧版 Agnes 预设连接改成普通连接：地址、Key 和目录都不动，只去掉预设标记，
+	// 让设置页可以按通用连接编辑。新库没有连接行，因此不会创建任何预设。
+	if _, err := tx.ExecContext(ctx, `UPDATE api_connections SET preset = '' WHERE preset <> ''`); err != nil {
+		return fmt.Errorf("解锁历史连接预设: %w", err)
+	}
+	if err := insertMissingSettings(ctx, tx, s); err != nil {
+		return fmt.Errorf("补齐内置配置: %w", err)
+	}
+	if err := writeSeedHash(ctx, tx, DatasetModelCenter, s.Hash); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func pruneModelSetting(key, raw string) (string, error) {
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return "", err
+	}
+	if _, ok := doc["models"]; ok {
+		doc["models"] = []any{}
+	}
+	b, err := json.Marshal(doc)
+	return string(b), err
+}
+
+func clearModelSettingRefs(key, raw string) (string, error) {
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return "", err
+	}
+	if key == SettingCanvasPostprocess {
+		if rows, ok := doc["subtitleRemovalModels"].([]any); ok {
+			for _, row := range rows {
+				if m, ok := row.(map[string]any); ok {
+					m["modelId"] = ""
+				}
+			}
+		}
+		doc["upscaleModel"], doc["whiteModelModel"] = "", ""
+	} else if rows, ok := doc["modelCandidates"].([]any); ok {
+		for _, row := range rows {
+			if m, ok := row.(map[string]any); ok {
+				m["modelId"] = ""
+				m["displayName"] = ""
+			}
+		}
+	}
+	b, err := json.Marshal(doc)
+	return string(b), err
+}
+
+// insertMissingSettings 只补缺失项，不更新任何已有 setting。这样升级不会
+// 覆盖 base_domain、画布配置或其它本机设置；新库仍得到完整的非模型默认配置。
+func insertMissingSettings(ctx context.Context, q querier, s *Seed) error {
+	for _, st := range s.Settings {
+		value := st.Value
+		if st.Key == SettingCanvasLightControl || st.Key == SettingCanvasMultiAngle || st.Key == SettingGenImagePresets {
+			if v, err := pruneModelSetting(st.Key, value); err != nil {
+				return err
+			} else {
+				value = v
+			}
+		}
+		if st.Key == SettingCanvasPostprocess || st.Key == SettingCanvasScript {
+			if v, err := clearModelSettingRefs(st.Key, value); err != nil {
+				return err
+			} else {
+				value = v
+			}
+		}
+		if _, err := q.ExecContext(ctx, `INSERT INTO settings ("key", value, user_overrides)
+			VALUES (?, ?, '[]') ON CONFLICT ("key") DO NOTHING`, st.Key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applySeed 保留给内置数据合并单元测试及历史合并算法；桌面端启动入口使用
+// 上面的 applyOpenSeed，避免重新引入固定模型目录。
 func applySeed(ctx context.Context, conn *sql.DB, s *Seed) error {
 	h, ok, err := readSeedHash(ctx, conn, DatasetModelCenter)
 	if err != nil {
@@ -139,6 +236,9 @@ func applyModels(ctx context.Context, q querier, s *Seed) error {
 }
 
 func applyMergeModel(seedRow, cur modelRow, cat Catalog) (modelRow, error) {
+	if cur.UserCreated {
+		return cur, nil
+	}
 	if len(cur.Overrides) == 0 {
 		return seedRow, nil
 	}
@@ -162,6 +262,11 @@ func applyMergeModel(seedRow, cur modelRow, cat Catalog) (modelRow, error) {
 	}
 	out := seedRow
 	out.Parts = parts
+	out.BasePath = parts.BasePath
+	out.RequestTemplate = parts.RequestTemplate
+	out.PollingTemplate, out.BillingConfig = parts.PollingTemplate, parts.BillingConfig
+	out.ImageInputFormat, out.ImageRequestMode = parts.ImageInputFormat, parts.ImageRequestMode
+	out.AdminNote, out.PriceNote = parts.AdminNote, parts.PriceNote
 	out.Overrides = kept
 	return out, nil
 }
@@ -217,8 +322,8 @@ func applyMergeSetting(pl policy, st SeedSetting, cur settingRow, cat Catalog) (
 	return settingRow{Key: st.Key, Value: v, Overrides: kept}, nil
 }
 
-// resetLockedSettings 把写死的配置（白名单为空，见 policy.go）里残留的用户修改清掉、恢复为种子值。
-// 种子没变的启动也要跑：库可能是写死之前的版本留下的。只碰这几项配置，不碰模型和 base_domain。
+// resetLockedSettings 把仍然只读的配置（白名单为空，见 policy.go）恢复为种子值。
+// 种子没变的启动也要跑：库可能是策略调整之前的版本留下的。只碰只读配置，不碰可绑定模型的设置、模型和 base_domain。
 // 正常情况下只有几次只读查询；需要改时才写库。
 func resetLockedSettings(ctx context.Context, conn *sql.DB, s *Seed) error {
 	for _, st := range s.Settings {

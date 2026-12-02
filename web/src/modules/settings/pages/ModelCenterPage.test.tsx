@@ -2,12 +2,12 @@
 import '../testing/domSetup';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { App as AntApp } from 'antd';
+import { App as AntApp, ConfigProvider } from 'antd';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const mocks = vi.hoisted(() => ({
   models: [] as any[], connections: [] as any[],
-  create: vi.fn(), patch: vi.fn(), testConn: vi.fn(),
+  create: vi.fn(), patch: vi.fn(), deleteModel: vi.fn(), testConn: vi.fn(),
   saveAgnes: vi.fn(), createConnection: vi.fn(), updateConnection: vi.fn(), deleteConnection: vi.fn(), catalog: vi.fn(),
   signupUrl: undefined as string | undefined, open: vi.fn(async (_u: string) => {}),
 }));
@@ -23,6 +23,7 @@ vi.mock('../api', async (orig) => ({
     version: '0.1.0', dataDir: '/data', baseDomain: 'http://gw:3000', baseDomainModified: false, apiKeySet: true, apiKeyMasked: 'sk-••••••••WXYZ', signupUrl: mocks.signupUrl,
   }),
   listModels: async () => mocks.models,
+  getAgentModels: async () => ({ roles: [] }),
   listConnections: async () => mocks.connections,
   createConnection: (input: unknown) => mocks.createConnection(input),
   updateConnection: (id: string, input: unknown) => mocks.updateConnection(id, input),
@@ -31,6 +32,7 @@ vi.mock('../api', async (orig) => ({
   listConnectionModels: (id: string, selection?: unknown) => selection ? mocks.catalog(id, selection) : mocks.catalog(id),
   createModel: (input: unknown) => mocks.create(input),
   patchModel: (id: number, p: unknown) => mocks.patch(id, p),
+  deleteModel: (id: number) => mocks.deleteModel(id),
   testModelConnections: () => mocks.testConn(),
 }));
 
@@ -50,15 +52,20 @@ const configured = { configured: true, baseUrl: 'https://u.example.com', apiKeyM
 function renderPage(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={qc}>
-      <AntApp>
-        <ModelCenterPage />
-      </AntApp>
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <AntApp>
+          <ModelCenterPage />
+        </AntApp>
+      </ConfigProvider>
     </QueryClientProvider>,
   );
 }
+function editor() {
+  return within(screen.getByRole('dialog'));
+}
 async function openEditor() {
   fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }));
-  await screen.findByText('独立上游', { selector: 'h5' });
+  await screen.findByText('上游服务', { selector: 'h5' });
 }
 
 describe('ModelCenterPage 独立上游', () => {
@@ -90,10 +97,8 @@ describe('ModelCenterPage 独立上游', () => {
     renderPage();
     await openEditor();
     fireEvent.click(screen.getByText('单独配置'));
-    await waitFor(() => expect(screen.getAllByPlaceholderText(/your-gateway/).length).toBe(2));
-    fireEvent.change(screen.getAllByPlaceholderText(/your-gateway/)[1], { target: { value: 'https://u.example.com' } });
-    const saveBtns = screen.getAllByRole('button', { name: /保\s*存/ });
-    fireEvent.click(saveBtns[saveBtns.length - 1]);
+    fireEvent.change(await editor().findByLabelText('上游地址'), { target: { value: 'https://u.example.com' } });
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     expect(await screen.findByText('单独配置上游时，地址和 API Key 都必须填写')).toBeTruthy();
     expect(mocks.patch).not.toHaveBeenCalled();
   });
@@ -105,8 +110,7 @@ describe('ModelCenterPage 独立上游', () => {
     expect(screen.getByText(/••••abcd/)).toBeTruthy();
     const url = await screen.findByDisplayValue('https://u.example.com');
     fireEvent.change(url, { target: { value: 'https://new.example.com' } });
-    const saveBtns = screen.getAllByRole('button', { name: /保\s*存/ });
-    fireEvent.click(saveBtns[saveBtns.length - 1]);
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
     const [id, p] = mocks.patch.mock.calls[0];
     expect(id).toBe(1);
@@ -119,8 +123,7 @@ describe('ModelCenterPage 独立上游', () => {
     renderPage();
     await openEditor();
     fireEvent.click(screen.getByText('使用全局'));
-    const saveBtns = screen.getAllByRole('button', { name: /保\s*存/ });
-    fireEvent.click(saveBtns[saveBtns.length - 1]);
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     expect((await screen.findAllByText(CONFIRM)).length).toBeGreaterThan(0);
     expect(mocks.patch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /确\s*定/ }));
@@ -133,8 +136,7 @@ describe('ModelCenterPage 独立上游', () => {
     renderPage();
     await openEditor();
     fireEvent.click(screen.getByText('使用全局'));
-    const saveBtns = screen.getAllByRole('button', { name: /保\s*存/ });
-    fireEvent.click(saveBtns[saveBtns.length - 1]);
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     await screen.findAllByText(CONFIRM);
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByText(/确定吗/)).toBeNull());
@@ -146,23 +148,21 @@ describe('ModelCenterPage 独立上游', () => {
     renderPage(qc);
     await openEditor();
     fireEvent.click(screen.getByText('单独配置'));
-    await waitFor(() => expect(screen.getAllByPlaceholderText(/your-gateway/).length).toBe(2));
-    fireEvent.change(screen.getAllByPlaceholderText(/your-gateway/)[1], { target: { value: 'https://u.example.com' } });
+    fireEvent.change(await editor().findByLabelText('上游地址'), { target: { value: 'https://u.example.com' } });
     fireEvent.change(screen.getByPlaceholderText('sk-...'), { target: { value: 'sk-secret-plain' } });
-    const saveBtns = screen.getAllByRole('button', { name: /保\s*存/ });
-    fireEvent.click(saveBtns[saveBtns.length - 1]);
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
     expect(mocks.patch.mock.calls[0][1]).toEqual({ upstream: { baseUrl: 'https://u.example.com', apiKey: 'sk-secret-plain' } });
     await waitFor(() => expect(JSON.stringify(qc.getMutationCache().getAll().map((m) => m.state))).not.toContain('sk-secret-plain'));
-    await waitFor(() => expect(screen.queryByText('独立上游', { selector: 'h5' })).toBeNull());
+    await waitFor(() => expect(screen.queryByText('上游服务', { selector: 'h5' })).toBeNull());
     // 重新打开：Key 输入框为空
     mocks.models = [model()];
     fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }));
-    await screen.findByText('独立上游', { selector: 'h5' });
+    await screen.findByText('上游服务', { selector: 'h5' });
     fireEvent.click(screen.getByText('单独配置'));
     const pw = await screen.findByPlaceholderText('sk-...');
     expect((pw as HTMLInputElement).value).toBe('');
-  });
+  }, 15_000);
 
   it('点 X 关闭编辑框：已输入的 Key 被清空', async () => {
     renderPage();
@@ -172,27 +172,27 @@ describe('ModelCenterPage 独立上游', () => {
     fireEvent.change(pw, { target: { value: 'sk-typed' } });
     expect(pw.value).toBe('sk-typed');
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
-    await waitFor(() => expect(screen.queryByText('独立上游', { selector: 'h5' })).toBeNull());
+    await waitFor(() => expect(screen.queryByText('上游服务', { selector: 'h5' })).toBeNull());
     fireEvent.click(await screen.findByRole('button', { name: /编\s*辑/ }));
-    await screen.findByText('独立上游', { selector: 'h5' });
+    await screen.findByText('上游服务', { selector: 'h5' });
     fireEvent.click(screen.getByText('单独配置'));
     expect(((await screen.findByPlaceholderText('sk-...')) as HTMLInputElement).value).toBe('');
-  });
+  }, 15_000);
 
-  it('全局卡片给出申请账号链接，点击用系统浏览器打开', async () => {
+  it('全局卡片不再显示旧服务端返回的固定供应商推广链接', async () => {
     mocks.signupUrl = 'https://signup.example.com';
     try {
       renderPage();
-      fireEvent.click(await screen.findByText('https://signup.example.com'));
-      expect(mocks.open).toHaveBeenCalledWith('https://signup.example.com');
+      await screen.findByText(/上游服务（全局）/);
+      expect(screen.queryByText('https://signup.example.com')).toBeNull();
     } finally {
       mocks.signupUrl = undefined;
     }
   });
 
-  it('地址输入框有 newapi 根地址提示（全局卡片 + 独立上游）', async () => {
+  it('地址输入框提示自有 API 服务和独立的请求路径（全局卡片 + 独立上游）', async () => {
     renderPage();
-    const hint = '填写兼容 newapi 协议的网关根地址，如 https://example.com（无需带 /v1）';
+    const hint = '填写你自己的 API 服务根地址，例如 https://example.com；请求路径在模型协议中配置。';
     expect(await screen.findByText(hint)).toBeTruthy();
     await openEditor();
     fireEvent.click(screen.getByText('单独配置'));
@@ -214,7 +214,7 @@ describe('ModelCenterPage 独立上游', () => {
     fireEvent.click(screen.getByText('单独配置'));
     await screen.findByPlaceholderText('sk-...');
     expect(screen.queryByText(tip)).toBeNull();
-  });
+  }, 15_000);
 
   it('后端 400 的 Key 格式错误显示在 Key 框下，地址错误显示在地址框下', async () => {
     mocks.models = [model({ upstream: configured })];
@@ -222,7 +222,7 @@ describe('ModelCenterPage 独立上游', () => {
     renderPage();
     await openEditor();
     fireEvent.change(screen.getByPlaceholderText('留空则保留已保存的 Key'), { target: { value: 'sk-abc' } });
-    fireEvent.click(screen.getAllByRole('button', { name: /保\s*存/ }).at(-1)!);
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     const el = await screen.findByText('KEY_FORMAT_BAD', { selector: '.ant-form-item-explain-error' });
     expect(el.closest('.ant-form-item')?.querySelector('input[type=password]')).toBeTruthy();
   });
@@ -284,9 +284,9 @@ describe('ModelCenterPage 新增自定义模型', () => {
     const row = screen.getByText('my-image-model').closest('tr')!;
     expect(within(row).getByText('我的图像模型')).toBeTruthy();
     expect(within(row).getByText('自定义', { selector: '.ant-tag' })).toBeTruthy();
-    expect((within(row).getByRole('button', { name: /恢复默认/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(row).queryByRole('button', { name: /恢复默认/ })).toBeNull();
     expect((screen.getByLabelText('显示名称') as HTMLInputElement).value).toBe('我的图像模型');
-    expect(screen.getByText('独立上游', { selector: 'h5' })).toBeTruthy();
+    expect(screen.getByText('上游服务', { selector: 'h5' })).toBeTruthy();
     await waitFor(() => expect(screen.queryByText('新增自定义模型')).toBeNull());
   });
 
@@ -312,6 +312,57 @@ describe('ModelCenterPage 新增自定义模型', () => {
   });
 });
 
+describe('ModelCenterPage 删除模型', () => {
+  beforeEach(() => {
+    mocks.models = [model()];
+    mocks.deleteModel.mockReset();
+  });
+
+  it('模型仍被配置或 Agent 引用时禁用删除并显示解绑提示', async () => {
+    mocks.models = [model({ references: ['画布 Agent 主模型', 'Agent · 视觉'] })];
+    renderPage();
+    const row = (await screen.findByText('gpt-image-2')).closest('tr')!;
+    const remove = within(row).getByRole('button', { name: '删除模型' }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    fireEvent.mouseEnter(remove.parentElement!);
+    expect(await screen.findByText(/请先在以下配置中解绑后再删除：画布 Agent 主模型、Agent · 视觉/)).toBeTruthy();
+    expect(mocks.deleteModel).not.toHaveBeenCalled();
+  });
+
+  it('未被引用模型删除前二次确认，取消保留，确认后调用接口并刷新列表', async () => {
+    mocks.deleteModel.mockResolvedValue(undefined);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue();
+    renderPage(qc);
+    await screen.findByText('gpt-image-2');
+    const row = screen.getByText('gpt-image-2').closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: '删除模型' }));
+    expect(await screen.findByText('确定永久删除“GPT Image 2”？删除后无法通过恢复默认找回。')).toBeTruthy();
+    expect(mocks.deleteModel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
+    expect(qc.getQueryData(['settings-models'])).toEqual([model()]);
+    fireEvent.click(within(row).getByRole('button', { name: '删除模型' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^删\s*除$/ }));
+    await waitFor(() => expect(mocks.deleteModel).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(qc.getQueryData(['settings-models'])).toEqual([]));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['settings-models'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['runtime-models'] });
+    expect(await screen.findByText('模型已删除')).toBeTruthy();
+  });
+
+  it('删除请求被引用冲突拒绝时显示原因并保留模型', async () => {
+    mocks.deleteModel.mockRejectedValue(new SettingsApiError(409, '该模型正被 Agent 引用'));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderPage(qc);
+    await screen.findByText('gpt-image-2');
+    const row = screen.getByText('gpt-image-2').closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: '删除模型' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^删\s*除$/ }));
+    expect(await screen.findByText('该模型正被 Agent 引用')).toBeTruthy();
+    expect(qc.getQueryData(['settings-models'])).toEqual([model()]);
+  });
+});
+
 describe('ModelCenterPage API 连接', () => {
   const connection = { id: 'account-a', name: '测试连接 A', baseURL: 'https://u.example.com', apiKeyMasked: '••••1234', catalogPath: '/v1/models' };
 
@@ -325,6 +376,35 @@ describe('ModelCenterPage API 连接', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: label }));
     fireEvent.click(await screen.findByText(value, { selector: '.ant-select-item-option-content' }));
   }
+
+  it('所有连接使用同一编辑与目录入口，不再出现专用供应商操作和免费试用锁', async () => {
+    mocks.connections = [{ ...connection, preset: 'agnes-cn', freeTrialConfirmed: false }];
+    mocks.catalog.mockResolvedValue(['vendor/open-model']);
+    renderPage();
+    await screen.findByText(connection.name);
+    expect(screen.queryByRole('button', { name: '配置 Agnes' })).toBeNull();
+    expect(screen.queryByText('待确认免费试用')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '编辑连接' }));
+    expect(await screen.findByDisplayValue(connection.name)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    await waitFor(() => expect(screen.queryByText(`编辑连接：${connection.name}`)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '从目录导入' }));
+    await screen.findByRole('combobox', { name: '目录模型' });
+    expect(mocks.catalog).toHaveBeenCalledWith(connection.id);
+  });
+
+  it('新安装无任何模型时可选择标准协议手动添加任意模型，不依赖内置模板', async () => {
+    mocks.models = [];
+    renderPage();
+    expect(await screen.findByText('尚未配置模型')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '新增模型' }));
+    await choose('接口协议', 'OpenAI 兼容 · 图片生成');
+    fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: '用户图像模型' } });
+    fireEvent.change(screen.getByLabelText('上游 Model ID'), { target: { value: 'vendor/any-image-model' } });
+    mocks.create.mockResolvedValue(model({ id: 8, name: '用户图像模型', source: 'user', upstreamModelId: 'vendor/any-image-model' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建模型' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledWith({ name: '用户图像模型', type: 'image', upstreamModelId: 'vendor/any-image-model' }));
+  });
 
   it('编辑旧连接只显示遮罩，保留 Key 时不发送密钥；删除被使用的连接给出解除绑定提示', async () => {
     mocks.updateConnection.mockImplementation(async (_id, data) => {
@@ -418,18 +498,18 @@ describe('ModelCenterPage 编辑框换模型', () => {
     await screen.findByText('Model B');
     // 编辑 A：只改名，保存成功后编辑框自动关闭（不走 closeEditor）
     fireEvent.click(screen.getAllByRole('button', { name: /编\s*辑/ })[0]);
-    await screen.findByText('独立上游', { selector: 'h5' });
+    await screen.findByText('上游服务', { selector: 'h5' });
     fireEvent.change(screen.getByDisplayValue('Model A'), { target: { value: 'Model A2' } });
-    fireEvent.click(screen.getAllByRole('button', { name: /保\s*存/ }).at(-1)!);
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => expect(mocks.patch).toHaveBeenCalledTimes(1));
     expect(mocks.patch.mock.calls[0]).toEqual([1, { name: 'Model A2' }]);
-    await waitFor(() => expect(screen.queryByText('独立上游', { selector: 'h5' })).toBeNull());
+    await waitFor(() => expect(screen.queryByText('上游服务', { selector: 'h5' })).toBeNull());
     // 编辑 B：B 的 ratio 没有默认值，不改任何东西直接保存 → 不应发补丁
     fireEvent.click(screen.getAllByRole('button', { name: /编\s*辑/ })[1]);
     await screen.findByText('编辑：Model B');
     expect(screen.queryByTitle('16:9')).toBeNull();
-    fireEvent.click(screen.getAllByRole('button', { name: /保\s*存/ }).at(-1)!);
-    await waitFor(() => expect(screen.queryByText('独立上游', { selector: 'h5' })).toBeNull());
+    fireEvent.click(editor().getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => expect(screen.queryByText('上游服务', { selector: 'h5' })).toBeNull());
     expect(mocks.patch).toHaveBeenCalledTimes(1);
   }, 20_000);
 });

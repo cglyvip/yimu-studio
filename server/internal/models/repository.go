@@ -39,9 +39,9 @@ type ModelConfig struct {
 	ConnectionBaseURL, ConnectionAPIKey, ConnectionCatalogPath string `json:"-"`
 	// ConnectionEndpoints 是连接下可轮询的（地址, Key）池；ConnectionPreset / FreeTrialConfirmed
 	// 标记预设连接及其免费档确认状态。三者只经 ResolveUpstream 使用。
-	ConnectionEndpoints        []ConnectionEndpoint `json:"-"`
-	ConnectionPreset           string               `json:"-"`
-	ConnectionFreeTrialConfirmed bool               `json:"-"`
+	ConnectionEndpoints          []ConnectionEndpoint `json:"-"`
+	ConnectionPreset             string               `json:"-"`
+	ConnectionFreeTrialConfirmed bool                 `json:"-"`
 }
 
 // DefaultGenConcurrency 是 gen_control.concurrency 缺失/为 0 时的兜底并发额度。
@@ -163,6 +163,7 @@ type Repository interface {
 type SQLiteRepository struct{ db *sql.DB }
 
 func NewSQLiteRepository(db *sql.DB) *SQLiteRepository { return &SQLiteRepository{db: db} }
+func (r *SQLiteRepository) DB() *sql.DB                { return r.db }
 
 func jsonHasValue(raw json.RawMessage) bool {
 	if len(raw) == 0 {

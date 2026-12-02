@@ -89,7 +89,6 @@ func registerConnectionRoutes(r chi.Router, h *modelSettingsHandler) {
 	c := connectionSettingsHandler{store: store}
 	r.Get("/connections", c.list)
 	r.Post("/connections", c.create)
-	r.Post("/connections/agnes", h.agnes)
 	r.Put("/connections/{id}", c.update)
 	r.Delete("/connections/{id}", c.delete)
 	r.Get("/connections/{id}/models", c.catalog)

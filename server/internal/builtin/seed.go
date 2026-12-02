@@ -25,7 +25,7 @@ var seedFS embed.FS
 
 // seedFormatVersion 并入种子哈希。合并算法或可改字段白名单的语义变化时递增，
 // 让已安装的用户在升级后的首次启动重新合并一次（即使种子文件本身没变）。
-const seedFormatVersion = "p2a-4" // p2a-4：五项画布配置写死为内置值
+const seedFormatVersion = "p2a-6" // p2a-6：开放模型技术字段和画布模型绑定
 
 // DatasetModelCenter 是本包在 builtin_seed_state 里使用的数据集名（模型中心 + 画布配置）。
 // Skill、Agent 工具等数据集各用自己的名字。
@@ -278,24 +278,47 @@ func rawPtr(raw json.RawMessage) *string {
 	return &s
 }
 
-// modelParts 是模型行里用户可以改的那部分列。合并和编辑都以它为单位，
-// 其余列（请求/轮询模板、base_path、图片协议、计费等）永远取种子值。
+// modelParts 是 model_configs 的本地可配置部分。上游凭据与连接信息不在此结构中；技术配置
+// 允许在设置页编辑，种子升级时按字段覆盖记录保留用户值。
 type modelParts struct {
-	Name       string
-	Enabled    bool
-	Hidden     bool
-	SortOrder  int
-	UISchema   *string // nil = NULL
-	GenControl *string // nil = NULL
+	Name             string
+	Enabled          bool
+	Hidden           bool
+	SortOrder        int
+	UISchema         *string // nil = NULL
+	GenControl       *string // nil = NULL
+	BasePath         string
+	RequestTemplate  string
+	PollingTemplate  *string
+	BillingConfig    *string
+	ImageInputFormat string
+	ImageRequestMode string
+	AdminNote        string
+	PriceNote        string
 }
 
 func (m SeedModel) parts() modelParts {
-	return modelParts{
-		Name:       m.Name,
-		Enabled:    bool(m.Enabled),
-		Hidden:     bool(m.Hidden),
-		SortOrder:  m.SortOrder,
-		UISchema:   rawPtr(m.UISchema),
-		GenControl: rawPtr(m.GenControl),
+	p := modelParts{
+		Name:             m.Name,
+		Enabled:          bool(m.Enabled),
+		Hidden:           bool(m.Hidden),
+		SortOrder:        m.SortOrder,
+		UISchema:         rawPtr(m.UISchema),
+		GenControl:       rawPtr(m.GenControl),
+		BasePath:         m.BasePath,
+		RequestTemplate:  string(nullableRaw(m.RequestTemplate)),
+		PollingTemplate:  rawPtr(m.PollingTemplate),
+		BillingConfig:    rawPtr(m.BillingConfig),
+		ImageInputFormat: m.ImageInputFormat,
+		ImageRequestMode: m.ImageRequestMode,
+		AdminNote:        m.AdminNote,
+		PriceNote:        m.PriceNote,
 	}
+	if p.ImageInputFormat == "" {
+		p.ImageInputFormat = "url"
+	}
+	if p.ImageRequestMode == "" {
+		p.ImageRequestMode = "json"
+	}
+	return p
 }

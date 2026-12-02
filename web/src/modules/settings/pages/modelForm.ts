@@ -55,7 +55,7 @@ export function modelToForm(m: ModelView): ModelFormValues {
     upstreamApiKey: '',
     connectionId: m.connectionId,
     upstreamModelId: m.upstreamModelId || m.modelId,
-    ...(m.source === 'user' && protocolToForm(m)),
+    ...protocolToForm(m),
   };
 }
 
@@ -93,22 +93,18 @@ export function formToPatch(m: ModelView, v: ModelFormValues): ModelPatch {
   if (v.concurrency != null && v.concurrency !== before.concurrency) p.concurrency = v.concurrency;
   if (v.canvasMaxRetries != null && v.canvasMaxRetries !== before.canvasMaxRetries) p.canvasMaxRetries = v.canvasMaxRetries;
   if (v.canvasRetryIntervalSec != null && v.canvasRetryIntervalSec !== before.canvasRetryIntervalSec) p.canvasRetryIntervalSec = v.canvasRetryIntervalSec;
-  if (!m.preset) {
-    const connectionId = v.upstreamMode === 'connection' ? v.connectionId : undefined;
-    if ((connectionId || '') !== (before.connectionId || '')) p.connectionId = connectionId || null;
-    if (v.upstreamMode === 'global' || v.upstreamMode === 'connection') {
-      if (m.upstream?.configured && (m.connectionId !== connectionId || v.upstreamMode === 'global')) p.upstream = null;
-    } else if (v.upstreamMode === 'custom') {
-      const url = (v.upstreamBaseUrl ?? '').trim();
-      const key = (v.upstreamApiKey ?? '').trim();
-      if (!(m.upstream?.configured && url === m.upstream.baseUrl && !key)) p.upstream = key ? { baseUrl: url, apiKey: key } : { baseUrl: url };
-    }
-    if (m.source === 'user') {
-      const upstreamModelId = v.upstreamModelId?.trim();
-      if (upstreamModelId && upstreamModelId !== before.upstreamModelId) p.upstreamModelId = upstreamModelId;
-      Object.assign(p, formToProtocol(v, m));
-    }
+  const connectionId = v.upstreamMode === 'connection' ? v.connectionId : undefined;
+  if ((connectionId || '') !== (before.connectionId || '')) p.connectionId = connectionId || null;
+  if (v.upstreamMode === 'global' || v.upstreamMode === 'connection') {
+    if (m.upstream?.configured && (m.connectionId !== connectionId || v.upstreamMode === 'global')) p.upstream = null;
+  } else if (v.upstreamMode === 'custom') {
+    const url = (v.upstreamBaseUrl ?? '').trim();
+    const key = (v.upstreamApiKey ?? '').trim();
+    if (!(m.upstream?.configured && url === m.upstream.baseUrl && !key)) p.upstream = key ? { baseUrl: url, apiKey: key } : { baseUrl: url };
   }
+  const upstreamModelId = v.upstreamModelId?.trim();
+  if (upstreamModelId && upstreamModelId !== before.upstreamModelId) p.upstreamModelId = upstreamModelId;
+  Object.assign(p, formToProtocol(v, m));
   const defaults: Record<string, string | number> = {};
   for (const [k, val] of Object.entries(v.uiDefaults ?? {})) if (val !== before.uiDefaults[k]) defaults[k] = val;
   if (p.uiSchema === undefined && Object.keys(defaults).length) p.uiSchemaDefaults = defaults;

@@ -9,17 +9,26 @@ import (
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/db/dbtest"
 )
 
-// 五项画布配置写死为内置值，设置页不再提供编辑入口。
+// 五项画布配置仅开放模型绑定，不开放模板、预设等提示词内容。
 var lockedKeys = []string{SettingCanvasPostprocess, SettingGenImagePresets, SettingCanvasMultiAngle, SettingCanvasLightControl, SettingCanvasScript}
 
-func TestLockedSettingsHaveNoEditableFields(t *testing.T) {
+func TestCanvasSettingsExposeOnlyModelBinding(t *testing.T) {
 	for _, k := range lockedKeys {
 		got, ok := SettingEditableFields(k)
 		if !ok {
 			t.Errorf("%s 应仍是内置配置", k)
 		}
-		if len(got) != 0 {
-			t.Errorf("%s 的可改字段应为空，got %v", k, got)
+		want := []string{}
+		switch k {
+		case SettingCanvasLightControl, SettingCanvasMultiAngle, SettingGenImagePresets:
+			want = []string{"models"}
+		case SettingCanvasPostprocess:
+			want = []string{"subtitleRemovalModels.*.modelId", "upscaleModel", "whiteModelModel"}
+		case SettingCanvasScript:
+			want = []string{"modelCandidates.*.modelId"}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s 可改字段=%v, want %v", k, got, want)
 		}
 	}
 	if got, _ := SettingEditableFields(SettingBaseDomain); !reflect.DeepEqual(got, []string{"$"}) {
@@ -27,12 +36,15 @@ func TestLockedSettingsHaveNoEditableFields(t *testing.T) {
 	}
 }
 
-// 真实种子：五项配置的任何字段都写不进去，模型编辑照常。
+// 真实旧安装种子夹具：仅模型绑定可编辑，其他字段仍只读。
+// 新装不再自动导入模型，因此模型编辑断言显式建立旧版数据。
 func TestLockedSettingsRejectEditsOnEmbeddedSeed(t *testing.T) {
 	conn := dbtest.Open(t)
-	if err := Apply(conn); err != nil {
+	seed, err := Load()
+	if err != nil {
 		t.Fatal(err)
 	}
+	mustApply(t, conn, seed)
 	svc, err := NewService(conn)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +52,7 @@ func TestLockedSettingsRejectEditsOnEmbeddedSeed(t *testing.T) {
 	ctx := context.Background()
 	tries := map[string][]string{
 		SettingGenImagePresets:    {"presets[storyboard].value.prompt", `"我的故事板"`},
-		SettingCanvasLightControl: {"models", `[]`},
+		SettingCanvasLightControl: {"template", `""`},
 		SettingCanvasMultiAngle:   {"template", `""`},
 		SettingCanvasPostprocess:  {"upscaleModel", `""`},
 		SettingCanvasScript:       {"concurrency", `3`},
@@ -91,21 +103,27 @@ func TestApplyUpgradeDropsLockedSettingOverridesKeepsModelEdits(t *testing.T) {
 	}
 }
 
-// 种子没变的启动：五项配置残留的覆盖也要清掉（库是写死之前的版本留下的），模型与 base_domain 不动。
+// 种子没变的启动：仍写死的配置（白名单为空）残留的覆盖要清掉；
+// 已开放模型绑定的画布配置、模型改动和 base_domain 都不动。
 func TestApplyResetsLockedSettingsEvenWhenHashUnchanged(t *testing.T) {
 	conn := dbtest.Open(t)
+	const postprocess = `{"upscaleModel":"seed-model","scale":2}`
 	s := mustSeed(t, []string{seedModelLine(t, 1, "img-a", "image", nil)}, []string{
 		seedSettingLine(t, SettingBaseDomain, "http://gw.example:3000"),
+		seedSettingLine(t, SettingCanvasPostprocess, postprocess),
 		lightSetting(t, `["img-a"]`, "{light}", `[]`),
 	})
 	mustApply(t, conn, s)
 	simulateUserEdit(t, conn, `UPDATE settings SET value = '{"models":[],"template":"{light}","presets":[]}', user_overrides = '["models"]' WHERE "key" = ?`, SettingCanvasLightControl)
+	simulateUserEdit(t, conn, `UPDATE settings SET value = '{"upscaleModel":"mine","scale":4}', user_overrides = '["$"]' WHERE "key" = ?`, SettingCanvasPostprocess)
 	simulateUserEdit(t, conn, `UPDATE settings SET value = 'https://mine.example', user_overrides = '["$"]' WHERE "key" = ?`, SettingBaseDomain)
 	simulateUserEdit(t, conn, `UPDATE model_configs SET name = '我的', user_overrides = '["name"]' WHERE model_id = 'img-a'`)
 	mustApply(t, conn, s)
-	seedLight, _ := s.Setting(SettingCanvasLightControl)
-	if got := settingByKey(t, conn, SettingCanvasLightControl); got.Value != seedLight.Value || got.Overrides != nil {
-		t.Fatalf("打光应回到内置值：%s %v", got.Value, got.Overrides)
+	if got := settingByKey(t, conn, SettingCanvasPostprocess); got.Value != postprocess || got.Overrides != nil {
+		t.Fatalf("只读配置应回到内置值：%s %v", got.Value, got.Overrides)
+	}
+	if got := settingByKey(t, conn, SettingCanvasLightControl); got.Value != `{"models":[],"template":"{light}","presets":[]}` || !reflect.DeepEqual(got.Overrides, []string{"models"}) {
+		t.Fatalf("画布模型绑定应保留：%+v", got)
 	}
 	if got := settingByKey(t, conn, SettingBaseDomain); got.Value != "https://mine.example" {
 		t.Fatalf("base_domain=%q", got.Value)

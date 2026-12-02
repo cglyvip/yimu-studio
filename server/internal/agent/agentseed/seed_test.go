@@ -33,15 +33,19 @@ func count(t *testing.T, conn *sql.DB, q string) int {
 	return n
 }
 
-func TestImportLoadsAllTables(t *testing.T) {
+func TestImportLoadsOfficialSkillsWithoutFixedModelsToolsOrBackbones(t *testing.T) {
 	conn := dbtest.Open(t)
-	insertModels(t, conn, toolModelIDs...)
 	res, err := Import(conn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Categories != 4 || res.Skills != 10 || res.Tools != 4 || res.Backbones != 4 || res.SkippedTools != 0 {
+	if res.Categories != 4 || res.Skills != 10 || res.Tools != 0 || res.Backbones != 0 || res.SkippedTools != 0 {
 		t.Fatalf("导入计数不对: %+v", res)
+	}
+	for _, table := range []string{"model_configs", "agent_tools", "agent_backbone_models"} {
+		if n := count(t, conn, `SELECT COUNT(*) FROM `+table); n != 0 {
+			t.Fatalf("空库不应导入固定目录 %s，得到 %d 行", table, n)
+		}
 	}
 	if n := count(t, conn, `SELECT COUNT(*) FROM skills WHERE typeof(force_tools)='text' AND typeof(workflow_steps)='text'`); n != 10 {
 		t.Fatalf("skills JSON 列应为 text，命中 %d", n)
@@ -73,52 +77,78 @@ func TestImportIsIdempotentAndKeepsUseCount(t *testing.T) {
 	}
 }
 
-// Agent 模型写死为内置值：旧版设置页切换过的 model_name（model_name_overridden=1）
-// 在导入时恢复为种子值并清除标记，其余参数同样回到内置值。
-func TestImportResetsOverriddenModelName(t *testing.T) {
+// 开放版保留旧版设置页切换的 model_name、覆盖标记和参数，不重置为固定种子。
+func TestImportKeepsOverriddenModelName(t *testing.T) {
 	conn := dbtest.Open(t)
 	insertModels(t, conn, toolModelIDs...)
-	if _, err := Import(conn); err != nil {
+	if _, err := conn.Exec(`INSERT INTO agent_backbone_models
+		(id,alias,provider,model_name,role,model_name_overridden,max_tokens)
+		VALUES (1,'my role','openai','user-pick','planner',1,1)`); err != nil {
 		t.Fatal(err)
 	}
-	var seedName string
-	_ = conn.QueryRow(`SELECT model_name FROM agent_backbone_models WHERE id=1`).Scan(&seedName)
-	if _, err := conn.Exec(`UPDATE agent_backbone_models SET model_name='user-pick', model_name_overridden=1, max_tokens=1 WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Import(conn); err != nil {
-		t.Fatal(err)
+	for i := 0; i < 2; i++ {
+		if _, err := Import(conn); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var name string
 	var maxTokens, overridden int
-	_ = conn.QueryRow(`SELECT model_name, max_tokens, model_name_overridden FROM agent_backbone_models WHERE id=1`).Scan(&name, &maxTokens, &overridden)
-	if name != seedName || overridden != 0 {
-		t.Fatalf("用户切换过的模型应恢复为种子值 %q：got %q overridden=%d", seedName, name, overridden)
+	if err := conn.QueryRow(`SELECT model_name, max_tokens, model_name_overridden FROM agent_backbone_models WHERE id=1`).Scan(&name, &maxTokens, &overridden); err != nil {
+		t.Fatal(err)
 	}
-	if maxTokens != 0 {
-		t.Fatalf("其余参数应恢复内置值，max_tokens=%d", maxTokens)
+	if name != "user-pick" || overridden != 1 || maxTokens != 1 {
+		t.Fatalf("用户 Agent 选择被重置：model=%q overridden=%d max_tokens=%d", name, overridden, maxTokens)
 	}
 }
 
-func TestImportSkipsToolsWithMissingModel(t *testing.T) {
+func TestImportNeverCreatesToolsWhenModelsAreAdded(t *testing.T) {
 	conn := dbtest.Open(t)
-	insertModels(t, conn, 9, 19) // 缺 1 和 46
-	res, err := Import(conn)
-	if err != nil {
-		t.Fatalf("缺模型不应让导入失败: %v", err)
-	}
-	if res.Tools != 2 || res.SkippedTools != 2 {
-		t.Fatalf("应导入 2 个、跳过 2 个: %+v", res)
-	}
-	insertModels(t, conn, 1, 46)
-	res, _ = Import(conn)
-	if res.Tools != 4 || res.SkippedTools != 0 {
-		t.Fatalf("补齐模型后应全部导入: %+v", res)
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			insertModels(t, conn, toolModelIDs...)
+		}
+		res, err := Import(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Tools != 0 || res.Backbones != 0 || res.SkippedTools != 0 {
+			t.Fatalf("模型目录变化不应导入固定 Agent 配置: %+v", res)
+		}
+		if n := count(t, conn, `SELECT COUNT(*) FROM agent_tools`); n != 0 {
+			t.Fatalf("不应自动补入工具，得到 %d 行", n)
+		}
 	}
 }
 
-// 种子不在种子里的旧行要删掉（版本升级下架某个 Skill）。
-func TestImportRemovesRowsNotInSeed(t *testing.T) {
+func TestImportKeepsUserToolBindingsAndMetadata(t *testing.T) {
+	conn := dbtest.Open(t)
+	insertModels(t, conn, toolModelIDs...)
+	if _, err := conn.Exec(`INSERT INTO agent_tools
+		(id,tool_name,display_name,category,source_model_id,tool_description,params_schema,default_params,is_published,sort_weight,use_count_30d)
+		VALUES (1,'generate_image','my image tool','image',19,'custom description','{"size":{"type":"string"}}','{"size":"custom"}',0,23,7)`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := Import(conn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var source, published, sortOrder, useCount int
+	var display, description, schema, defaults string
+	if err := conn.QueryRow(`SELECT source_model_id,display_name,tool_description,params_schema,default_params,is_published,sort_weight,use_count_30d
+		FROM agent_tools WHERE id=1 AND tool_name='generate_image'`).Scan(&source, &display, &description, &schema, &defaults, &published, &sortOrder, &useCount); err != nil {
+		t.Fatal(err)
+	}
+	if source != 19 || display != "my image tool" || description != "custom description" || schema != `{"size":{"type":"string"}}` || defaults != `{"size":"custom"}` || published != 0 || sortOrder != 23 || useCount != 7 {
+		t.Fatalf("已有工具被覆盖: source=%d display=%q description=%q schema=%q defaults=%q published=%d sort=%d use=%d", source, display, description, schema, defaults, published, sortOrder, useCount)
+	}
+	if n := count(t, conn, `SELECT COUNT(*) FROM agent_tools`); n != 1 {
+		t.Fatalf("不应补入额外固定工具，得到 %d 行", n)
+	}
+}
+
+// 开放版保留历史 Skill，升级不因新版 seed 缺行而删除。
+func TestImportKeepsRowsNotInSeed(t *testing.T) {
 	conn := dbtest.Open(t)
 	insertModels(t, conn, toolModelIDs...)
 	if _, err := conn.Exec(`INSERT INTO skills (id, name, category, skill_type, system_prompt_addon, force_tools, param_defaults, workflow_steps)
@@ -128,8 +158,8 @@ func TestImportRemovesRowsNotInSeed(t *testing.T) {
 	if _, err := Import(conn); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, conn, `SELECT COUNT(*) FROM skills WHERE id='retired'`); n != 0 {
-		t.Fatal("下架的内置 Skill 未删除")
+	if n := count(t, conn, `SELECT COUNT(*) FROM skills WHERE id='retired'`); n != 1 {
+		t.Fatal("历史 Skill 被删除")
 	}
 }
 
@@ -147,17 +177,19 @@ func TestEmbeddedSeedMatchesRepoSeed(t *testing.T) {
 	}
 }
 
-// 新种子把两个现有分类的 name 互换时，逐行 upsert 不能撞上 name UNIQUE。
-func TestImportHandlesSwappedCategoryNames(t *testing.T) {
+// 分类没有官方归属标记；同 ID 的本地分类不因种子更新被覆盖。
+func TestImportKeepsSwappedCategoryNames(t *testing.T) {
 	conn := dbtest.Open(t)
-	insertModels(t, conn, toolModelIDs...)
 	if _, err := Import(conn); err != nil {
 		t.Fatal(err)
 	}
 	var n2, n3 string
-	_ = conn.QueryRow(`SELECT name FROM skill_categories WHERE id=2`).Scan(&n2)
-	_ = conn.QueryRow(`SELECT name FROM skill_categories WHERE id=3`).Scan(&n3)
-	// 模拟旧版本库：id 2 / 3 的名字与当前种子互换。
+	if err := conn.QueryRow(`SELECT name FROM skill_categories WHERE id=2`).Scan(&n2); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(`SELECT name FROM skill_categories WHERE id=3`).Scan(&n3); err != nil {
+		t.Fatal(err)
+	}
 	for _, q := range []string{
 		`UPDATE skill_categories SET name='tmp' WHERE id=2`,
 		`UPDATE skill_categories SET name='` + n2 + `' WHERE id=3`,
@@ -170,30 +202,31 @@ func TestImportHandlesSwappedCategoryNames(t *testing.T) {
 	if _, err := Import(conn); err != nil {
 		t.Fatalf("分类名互换后导入失败: %v", err)
 	}
-	var got string
-	_ = conn.QueryRow(`SELECT name FROM skill_categories WHERE id=2`).Scan(&got)
-	if got != n2 {
-		t.Fatalf("id 2 应恢复为 %q，得到 %q", n2, got)
+	var got2, got3 string
+	if err := conn.QueryRow(`SELECT name FROM skill_categories WHERE id=2`).Scan(&got2); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(`SELECT name FROM skill_categories WHERE id=3`).Scan(&got3); err != nil {
+		t.Fatal(err)
+	}
+	if got2 != n3 || got3 != n2 {
+		t.Fatalf("本地分类名应保留：id2=%q id3=%q，want %q / %q", got2, got3, n3, n2)
 	}
 }
 
-// 旧库里 model_name 仍是合并前的 canvas-agent-gpt-5.5：升级导入后变成 gpt-5.5；
-// 被用户在设置页覆盖过的行（model_name_overridden=1）同样回到种子值（Agent 模型已写死）。
-// 已安装用户库里的旧名（canvas-agent-gpt-5.5、gpt-5.5）在下次启动导入时都升级为种子值 gpt-latest。
-func TestImportUpgradesOldGPTModelNames(t *testing.T) {
+// 即使旧行使用曾经的种子模型名，启动也不再重写用户的角色选择。
+func TestImportKeepsLegacyGPTModelNames(t *testing.T) {
 	conn := dbtest.Open(t)
-	insertModels(t, conn, toolModelIDs...)
-	if _, err := Import(conn); err != nil {
+	if _, err := conn.Exec(`INSERT INTO agent_backbone_models
+		(id,alias,provider,model_name,role,model_name_overridden)
+		VALUES (1,'old planner','openai','canvas-agent-gpt-5.5','planner',0),
+		       (2,'my utility','openai','gpt-5.5','utility',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(`UPDATE agent_backbone_models SET model_name='gpt-5.5' WHERE id IN (1,2)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(`UPDATE agent_backbone_models SET model_name_overridden=1 WHERE id=2`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Import(conn); err != nil {
-		t.Fatal(err)
+	for i := 0; i < 2; i++ {
+		if _, err := Import(conn); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var m1, m2 string
 	if err := conn.QueryRow(`SELECT model_name FROM agent_backbone_models WHERE id=1`).Scan(&m1); err != nil {
@@ -202,10 +235,10 @@ func TestImportUpgradesOldGPTModelNames(t *testing.T) {
 	if err := conn.QueryRow(`SELECT model_name FROM agent_backbone_models WHERE id=2`).Scan(&m2); err != nil {
 		t.Fatal(err)
 	}
-	if m1 != "gpt-latest" {
-		t.Fatalf("未覆盖的旧行应升级为 gpt-latest，got %q", m1)
+	if m1 != "canvas-agent-gpt-5.5" || m2 != "gpt-5.5" {
+		t.Fatalf("历史骨干不应被迁移到固定模型：planner=%q utility=%q", m1, m2)
 	}
-	if m2 != "gpt-latest" {
-		t.Fatalf("用户覆盖过的行也应回到种子值，got %q", m2)
+	if n := count(t, conn, `SELECT COUNT(*) FROM agent_backbone_models`); n != 2 {
+		t.Fatalf("不应补入额外固定骨干，得到 %d 行", n)
 	}
 }

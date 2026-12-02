@@ -83,6 +83,18 @@ type AgentModelService interface {
 	ListAgentModels(ctx context.Context) ([]AgentModelItem, error)
 }
 
+// AgentDynamicToolService binds generic generation tools to user-created media models.
+type AgentDynamicToolService interface {
+	CreateModelTool(modelID int64, modelType, displayName string) error
+	ListModelTools() ([]AgentDynamicToolItem, error)
+}
+
+type AgentDynamicToolItem struct {
+	ModelID     string
+	DisplayName string
+	Generated   bool
+}
+
 // SettingsValidationError 是面向用户的校验错误，映射为 400。
 type SettingsValidationError struct {
 	Field   string
@@ -103,6 +115,7 @@ type SettingsCenterDeps struct {
 	ModelEdit     ModelEditService
 	SettingEdit   SettingEditService
 	Agent         AgentModelService
+	DynamicTools  AgentDynamicToolService
 	// ObjectStore 为 nil 时不注册 /object-storage/test（其余对象存储接口只依赖 Settings）。
 	ObjectStore ObjectStoreProber
 	DataDir     string

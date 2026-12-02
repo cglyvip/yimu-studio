@@ -127,7 +127,14 @@ func scanModelRow(sc interface{ Scan(...any) error }) (modelRow, error) {
 		return modelRow{}, err
 	}
 	r.Parts.UISchema, r.Parts.GenControl = strPtr(ui), strPtr(gc)
-	r.PollingTemplate, r.BillingConfig = strPtr(poll), strPtr(bill)
+	r.Parts.BasePath = r.BasePath
+	r.Parts.RequestTemplate = r.RequestTemplate
+	r.Parts.PollingTemplate, r.Parts.BillingConfig = strPtr(poll), strPtr(bill)
+	r.Parts.ImageInputFormat, r.Parts.ImageRequestMode = r.ImageInputFormat, r.ImageRequestMode
+	r.Parts.AdminNote, r.Parts.PriceNote = r.AdminNote, r.PriceNote
+	r.RequestTemplate, r.PollingTemplate, r.BillingConfig = r.Parts.RequestTemplate, r.Parts.PollingTemplate, r.Parts.BillingConfig
+	r.ImageInputFormat, r.ImageRequestMode = r.Parts.ImageInputFormat, r.Parts.ImageRequestMode
+	r.AdminNote, r.PriceNote = r.Parts.AdminNote, r.Parts.PriceNote
 	r.Overrides = decodeOverridesLenient(ov, "模型 "+r.ModelID)
 	return r, nil
 }
@@ -163,8 +170,8 @@ func insertModelRow(ctx context.Context, q querier, r modelRow) error {
 		request_template, polling_template, billing_config, image_input_format, image_request_mode, admin_note, price_note, user_overrides)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.ModelID, r.Type, r.BasePath, r.Parts.Name, r.Parts.Enabled, r.Parts.Hidden, r.Parts.SortOrder,
-		nullStr(r.Parts.UISchema), nullStr(r.Parts.GenControl), r.RequestTemplate, nullStr(r.PollingTemplate), nullStr(r.BillingConfig),
-		r.ImageInputFormat, r.ImageRequestMode, r.AdminNote, r.PriceNote, encodeOverrides(r.Overrides))
+		nullStr(r.Parts.UISchema), nullStr(r.Parts.GenControl), r.Parts.RequestTemplate, nullStr(r.Parts.PollingTemplate), nullStr(r.Parts.BillingConfig),
+		r.Parts.ImageInputFormat, r.Parts.ImageRequestMode, r.Parts.AdminNote, r.Parts.PriceNote, encodeOverrides(r.Overrides))
 	return err
 }
 
@@ -173,9 +180,9 @@ func updateModelRow(ctx context.Context, q querier, r modelRow) error {
 	_, err := q.ExecContext(ctx, `UPDATE model_configs SET id = ?, type = ?, base_path = ?, name = ?, enabled = ?, hidden = ?, sort_order = ?,
 		ui_schema = ?, gen_control = ?, request_template = ?, polling_template = ?, billing_config = ?, image_input_format = ?,
 		image_request_mode = ?, admin_note = ?, price_note = ?, user_overrides = ? WHERE model_id = ?`,
-		r.ID, r.Type, r.BasePath, r.Parts.Name, r.Parts.Enabled, r.Parts.Hidden, r.Parts.SortOrder,
-		nullStr(r.Parts.UISchema), nullStr(r.Parts.GenControl), r.RequestTemplate, nullStr(r.PollingTemplate), nullStr(r.BillingConfig),
-		r.ImageInputFormat, r.ImageRequestMode, r.AdminNote, r.PriceNote, encodeOverrides(r.Overrides), r.ModelID)
+		r.ID, r.Type, r.Parts.BasePath, r.Parts.Name, r.Parts.Enabled, r.Parts.Hidden, r.Parts.SortOrder,
+		nullStr(r.Parts.UISchema), nullStr(r.Parts.GenControl), r.Parts.RequestTemplate, nullStr(r.Parts.PollingTemplate), nullStr(r.Parts.BillingConfig),
+		r.Parts.ImageInputFormat, r.Parts.ImageRequestMode, r.Parts.AdminNote, r.Parts.PriceNote, encodeOverrides(r.Overrides), r.ModelID)
 	return err
 }
 

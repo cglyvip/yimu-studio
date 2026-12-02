@@ -93,11 +93,11 @@ func (s *Service) UpdateModel(ctx context.Context, modelID string, edits map[str
 	}
 	seedParts := cur.Parts
 	if !cur.UserCreated {
-		sm, ok := s.seed.Model(modelID)
-		if !ok {
-			return ModelState{}, ErrNotFound
+		if sm, ok := s.seed.Model(modelID); ok {
+			seedParts = sm.parts()
+		} else { // historical rows survive upgrades and remain editable even when removed from current seeds
+			cur.UserCreated = true
 		}
-		seedParts = sm.parts()
 	}
 	curDoc, err := modelDoc(cur.Parts)
 	if err != nil {

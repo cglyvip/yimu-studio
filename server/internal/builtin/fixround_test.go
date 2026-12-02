@@ -81,15 +81,17 @@ func TestPolicyPatternsSnapshot(t *testing.T) {
 		got[k] = pl.Patterns()
 	}
 	want := map[string][]string{
-		"<model>": {"name", "enabled", "hidden", "sort_order", "ui_schema.*.default", "gen_control.concurrency",
+		"<model>": {"base_path", "request_template", "polling_template", "billing_config", "image_input_format",
+			"image_request_mode", "admin_note", "price_note", "name", "enabled", "hidden", "sort_order",
+			"ui_schema.*.default", "gen_control.concurrency",
 			"gen_control.modules.canvas.maxRetries", "gen_control.modules.canvas.retryIntervalSec"},
 		SettingBaseDomain: {"$"},
-		// 五项画布配置写死：全只读。
-		SettingCanvasLightControl: {},
-		SettingCanvasMultiAngle:   {},
-		SettingGenImagePresets:    {},
-		SettingCanvasPostprocess:  {},
-		SettingCanvasScript:       {},
+		// 画布提示词与预设仍写死；使用模型由用户选择。
+		SettingCanvasLightControl: {"models"},
+		SettingCanvasMultiAngle:   {"models"},
+		SettingGenImagePresets:    {"models"},
+		SettingCanvasPostprocess:  {"subtitleRemovalModels.*.modelId", "upscaleModel", "whiteModelModel"},
+		SettingCanvasScript:       {"modelCandidates.*.modelId"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("可改字段白名单变了：请递增 seed.go 的 seedFormatVersion（当前 %s），再更新本快照。\ngot  %v\nwant %v", seedFormatVersion, got, want)

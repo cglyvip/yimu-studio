@@ -6,7 +6,7 @@ import type { QueryClient } from '@tanstack/react-query';
 //   runtime-models              节点模型下拉（GenImage/GenVideo/GenAudio/HistoryPanel 等）
 //   canvas-script-styles        剧本生成分镜（ScriptGenerator，含候选模型）
 // 以及设置页内部互相引用的列表：模型的「被引用」标记。
-// 绘图预设、多角度、打光、视频后处理已写死为内置值，设置页不再改它们，但画布运行时仍读取这些 key，失效清单保留。
+// 绘图预设、多角度、打光、视频后处理仍由画布运行时读取，失效清单保留。
 export const SETTINGS_DEPENDENT_QUERY_KEYS: readonly (readonly string[])[] = [
   ['runtime-models'],
   ['gen-image-presets'],
@@ -27,6 +27,7 @@ export function invalidateAfterSettingsChange(qc: QueryClient): void {
 // 设置页的查询保持原来独立 client 时的行为：不重试、切回窗口不自动刷新、每次进页面都现取。
 export const SETTINGS_QUERY_KEYS: readonly string[] = [
   'settings-models',
+  'settings-agent-models',
   'settings-connections',
   'settings-connection-models',
   'settings-general',

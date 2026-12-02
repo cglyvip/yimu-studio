@@ -38,6 +38,13 @@ func newWhitelistEnv(t *testing.T) *wlEnv {
 	if _, err := agentseed.Import(conn); err != nil {
 		t.Fatal(err)
 	}
+	// 测试模型中心路由时显式创建用户模型；新安装不再注入固定模型种子。
+	if _, err := models.NewSQLiteRepository(conn).Create(models.ModelConfig{
+		Type: "text", Name: "测试模型", ModelID: "test-model", BasePath: "/v1/chat/completions",
+		RequestTemplate: json.RawMessage(`{"model":"{{model}}"}`), Enabled: true, UserCreated: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	policy, err := builtin.NewService(conn)
 	if err != nil {
 		t.Fatal(err)
@@ -105,9 +112,9 @@ func TestSettingsModelPatchRejectsTemplateFields(t *testing.T) {
 		t.Fatal("没有模型")
 	}
 	var buf bytes.Buffer
-	json.NewEncoder(&buf).Encode(map[string]any{"name": "x", "requestTemplate": map[string]any{"evil": true}})
+	json.NewEncoder(&buf).Encode(map[string]any{"name": "x", "unknownField": true})
 	if code, out := e.do("PATCH", "/models/"+jsonInt(list.Data[0].ID), buf.String()); code != 400 {
-		t.Fatalf("应 400：%d %s", code, out)
+		t.Fatalf("未知字段应 400：%d %s", code, out)
 	}
 }
 

@@ -1,10 +1,8 @@
 import { useEffect } from 'react';
 import { BASE_URL_HINT } from './hints';
-import { openExternal } from '@/shared/openExternal';
-import { App as AntApp, Button, Card, Form, Input, Space, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Form, Input, Space, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from '@tanstack/react-query';
-import { errorText, getGeneral, restoreBaseDomain, updateUpstream, type GeneralSettings, type UpstreamUpdate } from '../api';
-import { RestoreDefaultButton } from './RestoreDefaultButton';
+import { errorText, getGeneral, updateUpstream, type GeneralSettings, type UpstreamUpdate } from '../api';
 
 interface UpstreamForm {
   baseDomain: string;
@@ -20,7 +18,7 @@ export function buildUpstreamUpdate(values: UpstreamForm, initial: GeneralSettin
   return Object.keys(out).length ? out : null;
 }
 
-/** 全局上游服务（地址 + API Key + 恢复默认地址）。放在模型中心顶部；没有单独配置上游的模型都走它。 */
+/** 全局上游服务（地址 + API Key）。没有绑定连接或单独配置上游的模型使用它。 */
 export function UpstreamCard() {
   const { message } = AntApp.useApp();
   const qc = useQueryClient();
@@ -54,14 +52,6 @@ export function UpstreamCard() {
     },
     onError: (e) => message.error(errorText(e)),
   });
-  const restore = useMutation({
-    mutationFn: restoreBaseDomain,
-    onSuccess: (g) => {
-      onSaved(g);
-      message.success('已恢复默认地址');
-    },
-    onError: (e) => message.error(errorText(e)),
-  });
 
   const onSubmit = (values: UpstreamForm) => {
     if (!general.data) return;
@@ -70,46 +60,24 @@ export function UpstreamCard() {
       message.info('没有修改');
       return;
     }
+    if (update.apiKey && !values.baseDomain.trim()) {
+      form.setFields([{ name: 'baseDomain', errors: ['保存 API Key 前请填写上游地址'] }]);
+      return;
+    }
     save.mutate(update);
   };
 
   const g = general.data;
   return (
-    <Card
-      title={
-        <Space>
-          上游服务（全局）
-          {g?.baseDomainModified && <Tag color="blue">已修改</Tag>}
-        </Space>
-      }
-      extra={<RestoreDefaultButton label="恢复默认地址" onConfirm={() => restore.mutate()} loading={restore.isPending} disabled={!g?.baseDomainModified} />}
-    >
-      <Typography.Paragraph type="secondary">没有单独配置上游的模型，都通过这个网关地址调用，共用同一个 API Key。</Typography.Paragraph>
+    <Card title="上游服务（全局）" loading={general.isPending}>
+      <Typography.Paragraph type="secondary">未绑定 API 连接且未单独配置上游的模型使用这里的地址和 API Key。首次使用请填写自己的服务信息，或添加 API 连接。</Typography.Paragraph>
       <Form form={form} layout="vertical" onFinish={onSubmit}>
         <Form.Item
           label="上游地址"
           name="baseDomain"
-          extra={
-            g?.signupUrl ? (
-              <>
-                {BASE_URL_HINT}。还没有账号？前往{' '}
-                <Typography.Link
-                  href={g.signupUrl}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void openExternal(g.signupUrl!).catch((err) => message.error(errorText(err)));
-                  }}
-                >
-                  {g.signupUrl}
-                </Typography.Link>{' '}
-                申请
-              </>
-            ) : (
-              BASE_URL_HINT
-            )
-          }
-          rules={[{ required: true, message: '请填写上游地址' }]}>
-          <Input placeholder="例如 https://your-gateway.example.com" autoComplete="off" />
+          extra={BASE_URL_HINT}
+          rules={[{ validator: (_, value: string) => !value?.trim() || /^https?:\/\/\S+$/i.test(value.trim()) ? Promise.resolve() : Promise.reject(new Error('请填写有效的 HTTP(S) 服务地址')) }]}>
+          <Input placeholder="例如 https://your-api.example.com" autoComplete="off" />
         </Form.Item>
         <Form.Item
           label="API Key"

@@ -67,6 +67,14 @@ describe('modelForm', () => {
     })).toEqual({ upstreamModelId: 'vendor/new', basePath: '/v1/new-images', requestTemplate: { model: 'vendor/new' }, uiSchema: null });
   });
 
+  it('旧 preset 标记不再锁定连接、上游 Model ID 与接口协议', () => {
+    const legacy: ModelView = { ...base, source: 'builtin', preset: 'agnes-cn', connectionId: 'legacy', upstreamModelId: 'vendor/old' };
+    const form = modelToForm(legacy);
+    expect(formToPatch(legacy, {
+      ...form, connectionId: 'my-account', upstreamModelId: 'vendor/new', basePath: '/v1/custom',
+    })).toEqual({ connectionId: 'my-account', upstreamModelId: 'vendor/new', basePath: '/v1/custom' });
+  });
+
   describe('独立上游', () => {
     const configured: ModelView = { ...base, upstream: { configured: true, baseUrl: 'https://u.example.com', apiKeyMasked: '••••abcd' } };
     it('未改动时不带 upstream', () => {
