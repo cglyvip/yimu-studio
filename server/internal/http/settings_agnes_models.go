@@ -12,7 +12,7 @@ import (
 // 到各自的预设连接；这里只放与地区无关的模型定义。
 const (
 	agnesTextModelID  = "agnes-3.0-flash"
-	agnesImageModelID = "agnes-image-2.5-flash"
+	agnesImageModelID = models.AgnesImageWireModelID
 	agnesVideoModelID = "agnes-video-2.5-flash"
 )
 
@@ -52,17 +52,9 @@ func agnesModelSpecs() []struct {
 		{
 			ModelID: agnesImageModelID,
 			Spec: agnesModelSpec{
-				Type: "image", Name: "Agnes Image 2.5 Flash", BasePath: "/v1/images/generations",
-				Request: `{"model":"agnes-image-2.5-flash","prompt":"{{prompt}}",` +
-					`"size":{"$if":"size","$then":"{{size}}","$else":"2K"},` +
-					`"ratio":{"$if":"ratio","$then":"{{ratio}}","$else":"1:1"},` +
-					`"extra_body":{"response_format":"url"}}`,
-				UISchema: `{"size":{"label":"清晰度","default":"2K","options":[` +
-					`{"label":"1K","value":"1K"},{"label":"2K","value":"2K"},` +
-					`{"label":"3K","value":"3K"},{"label":"4K","value":"4K"}]},` +
-					`"ratio":{"label":"比例","default":"1:1","options":[` +
-					`{"label":"1:1","value":"1:1"},{"label":"16:9","value":"16:9"},` +
-					`{"label":"9:16","value":"9:16"},{"label":"4:3","value":"4:3"},{"label":"3:4","value":"3:4"}]}}`,
+				Type: "image", Name: "Agnes Image 2.5 Flash", BasePath: models.AgnesImageBasePath,
+				Request:  models.AgnesImageRequest,
+				UISchema: string(models.NormalizeAgnesImageUISchema("image", agnesImageModelID, nil)),
 			},
 		},
 		{

@@ -154,7 +154,7 @@ func (s *Service) RunNode(ctx context.Context, userID, projectID int64, nodeID s
 		// gen-image 只认图片引用（网页 refs.filter(kind==='image')），视频/音频
 		// token 走死引用剔除。
 		prompt = canvasinputs.SerializeMentionPrompt(prompt, linked.ImageIDs, nil, nil)
-		inputs = canvasinputs.BuildImageInputs(prompt, fallback, dynamic, linked.Images)
+		inputs = canvasinputs.BuildImageInputs(prompt, fallback, dynamic, linked.Images, model.UISchema)
 	} else {
 		prompt = canvasinputs.SerializeMentionPrompt(prompt, linked.ImageIDs, linked.VideoIDs, linked.AudioIDs)
 		inputs = canvasinputs.BuildVideoInputs(prompt, fallback, dynamic, linked.Images, linked.Videos, linked.Audios)

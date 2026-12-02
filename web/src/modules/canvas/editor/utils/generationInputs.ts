@@ -46,27 +46,65 @@ export function composePrompt(prompt: string, fallbackPrompt: string): string {
   return parts.join('\n') || '(no prompt)';
 }
 
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' ? value : undefined;
+
+/** 与服务端 BuildImageInputs 同契约：resolution 优先；原生 size 不改写为像素串。 */
+export function resolveImageSize(
+  dynamicInputs: Record<string, unknown>,
+  uiSchema?: ModelUISchema | null,
+): { native: boolean; size: string; width?: number; height?: number } {
+  const ratio = nonEmptyString(dynamicInputs.ratio) ?? '1:1';
+  const resolution = uiSchema == null || uiSchema.resolution != null
+    ? nonEmptyString(dynamicInputs.resolution) : undefined;
+  const nativeSize = uiSchema == null || uiSchema.size != null
+    ? nonEmptyString(dynamicInputs.size) : undefined;
+  if (resolution || !nativeSize) {
+    const { str, w, h } = calculateResolution(ratio, resolution ?? '1K');
+    return { native: false, size: str, width: w, height: h };
+  }
+
+  // dimensions 是模型声明的精确尺寸，不能套旧分辨率算法或按 16 对齐。
+  const dimensions = uiSchema?.size?.dimensions?.[nativeSize]?.[ratio];
+  const match = typeof dimensions === 'string' ? dimensions.trim().match(/^(\d+)[xX](\d+)$/) : null;
+  if (match) {
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (Number.isSafeInteger(width) && width > 0 && Number.isSafeInteger(height) && height > 0) {
+      return { native: true, size: nativeSize, width, height };
+    }
+  }
+  // 无映射仍提交原生档位；不捏造 width/height，布局由调用方安全兜底。
+  return { native: true, size: nativeSize };
+}
+
 export function buildImageGenerationInputs({
   prompt,
   fallbackPrompt,
   dynamicInputs,
   connectedImages,
+  uiSchema,
 }: {
   prompt: string;
   fallbackPrompt: string;
   dynamicInputs: Record<string, unknown>;
   connectedImages: string[];
+  uiSchema?: ModelUISchema | null;
 }): Record<string, unknown> {
-  const ratio = (dynamicInputs.ratio as string | undefined) ?? '1:1';
-  const resolution = (dynamicInputs.resolution as string | undefined) ?? '1K';
-  const { str: size, w: width, h: height } = calculateResolution(ratio, resolution);
-
+  const { native, ...sizeInputs } = resolveImageSize(dynamicInputs, uiSchema);
+  const mergedDynamic = { ...dynamicInputs };
+  if (native || (uiSchema != null && uiSchema.resolution == null)) {
+    delete mergedDynamic.resolution;
+  }
+  // 原生档位的宽高只来自当前 schema，不沿用旧节点缓存的像素值。
+  if (native) {
+    delete mergedDynamic.width;
+    delete mergedDynamic.height;
+  }
   return {
     prompt: composePrompt(prompt, fallbackPrompt),
-    ...dynamicInputs,
-    size,
-    width,
-    height,
+    ...mergedDynamic,
+    ...sizeInputs,
     images: connectedImages,
     image: connectedImages[0],
   };

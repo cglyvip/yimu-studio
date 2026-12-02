@@ -71,6 +71,88 @@ describe('buildImageGenerationInputs', () => {
     });
   });
 
+  it('preserves Agnes native size and uses schema dimensions for local canvas metadata', () => {
+    const uiSchema: ModelUISchema = {
+      ratio: { default: '1:1', options: [{ value: '16:9', label: '16:9' }] },
+      size: {
+        default: '1K',
+        options: [{ value: '1K', label: '1K' }, { value: '2K', label: '2K' }],
+        dimensions: { '2K': { '16:9': '2624x1472' } },
+      },
+    };
+    expect(
+      buildImageGenerationInputs({
+        prompt: 'test',
+        fallbackPrompt: '',
+        dynamicInputs: { ratio: '16:9', size: '2K' },
+        connectedImages: [],
+        uiSchema,
+      }),
+    ).toEqual({
+      prompt: 'test',
+      ratio: '16:9',
+      size: '2K',
+      width: 2624,
+      height: 1472,
+      images: [],
+      image: undefined,
+    });
+  });
+
+  it('ignores stale resolution and pixel settings left by the previous model', () => {
+    const inputs = buildImageGenerationInputs({
+      prompt: 'test',
+      fallbackPrompt: '',
+      dynamicInputs: { size: '2K', ratio: '16:9', resolution: '1024x1024', width: 1024, height: 1024 },
+      connectedImages: [],
+      uiSchema: {
+        ratio: { default: '1:1', options: [{ value: '16:9', label: '16:9' }] },
+        size: {
+          default: '2K',
+          options: [{ value: '2K', label: '2K' }],
+          dimensions: { '2K': { '16:9': '2624x1472' } },
+        },
+      },
+    });
+    expect(inputs).toMatchObject({ size: '2K', width: 2624, height: 1472 });
+    expect(inputs).not.toHaveProperty('resolution');
+  });
+
+  it('preserves a declared native size and removes stale pixels when resolution is empty', () => {
+    const inputs = buildImageGenerationInputs({
+      prompt: 'test',
+      fallbackPrompt: '',
+      dynamicInputs: { size: '2K', resolution: '', width: 1024, height: 1024 },
+      connectedImages: [],
+      uiSchema: { size: { options: [] }, resolution: { options: [] } },
+    });
+    expect(inputs).toEqual({ prompt: 'test', size: '2K', images: [], image: undefined });
+  });
+
+  it('does not use a stale size that the current model has not declared', () => {
+    const inputs = buildImageGenerationInputs({
+      prompt: 'test',
+      fallbackPrompt: '',
+      dynamicInputs: { ratio: '16:9', size: '2K' },
+      connectedImages: [],
+      uiSchema: { ratio: { options: [] } },
+    });
+    expect(inputs).toMatchObject({ size: '1280x720', width: 1280, height: 720 });
+  });
+
+  it('does not retain stale pixel metadata when native size has no schema dimensions', () => {
+    const inputs = buildImageGenerationInputs({
+      prompt: 'test',
+      fallbackPrompt: '',
+      dynamicInputs: { size: '2K', ratio: '16:9', width: 1024, height: 1024 },
+      connectedImages: [],
+      uiSchema: { size: { options: [{ value: '2K', label: '2K' }] } },
+    });
+    expect(inputs.size).toBe('2K');
+    expect(inputs).not.toHaveProperty('width');
+    expect(inputs).not.toHaveProperty('height');
+  });
+
   it('uses the no-prompt placeholder when both local and upstream prompt are empty', () => {
     expect(
       buildImageGenerationInputs({

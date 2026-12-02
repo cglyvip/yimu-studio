@@ -50,6 +50,111 @@ func TestGetByID(t *testing.T) {
 	}
 }
 
+func TestLegacyAgnesImageSchemaGetsDimensionsAtReadTime(t *testing.T) {
+	conn := openTestDB(t)
+	defer conn.Close()
+	repo := NewSQLiteRepository(conn)
+	legacy := json.RawMessage(`{"size":{"label":"清晰度","default":"2K","options":[{"value":"2K","label":"2K"}],"dimensions":{"2K":{"1:1":"777x777"}}},"ratio":{"label":"比例","default":"1:1","options":[{"value":"16:9","label":"宽屏"}]},"resolution":{"default":"1024x1024"},"custom":{"default":"keep-me"}}`)
+	created, err := repo.Create(ModelConfig{
+		Type: "image", Name: "legacy-agnes", ModelID: "agnes-image-2.5-flash", BasePath: "/v1/images/generations",
+		Enabled: true, UserCreated: true, UpstreamModelID: "agnes-image-2.5-flash",
+		RequestTemplate: json.RawMessage(AgnesImageRequest), UISchema: legacy,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	got, err := repo.GetByID(created.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	var schema map[string]map[string]any
+	if err := json.Unmarshal(got.UISchema, &schema); err != nil {
+		t.Fatalf("unmarshal normalized schema: %v", err)
+	}
+	if _, ok := schema["resolution"]; ok {
+		t.Fatalf("legacy resolution field must not shadow native size: %s", got.UISchema)
+	}
+	size, ok := schema["size"]
+	if !ok {
+		t.Fatalf("size field missing: %s", got.UISchema)
+	}
+	var dimensions map[string]map[string]string
+	raw, _ := json.Marshal(size["dimensions"])
+	if err := json.Unmarshal(raw, &dimensions); err != nil {
+		t.Fatalf("dimensions missing: %v (%s)", err, raw)
+	}
+	if dimensions["2K"]["16:9"] != "2624x1472" || dimensions["4K"]["21:9"] != "6272x2688" || dimensions["2K"]["1:1"] != "777x777" {
+		t.Fatalf("unexpected/preserved dimensions: %+v", dimensions)
+	}
+	var sizeOptions, ratioOptions []map[string]any
+	b, _ := json.Marshal(size["options"])
+	_ = json.Unmarshal(b, &sizeOptions)
+	b, _ = json.Marshal(schema["ratio"]["options"])
+	_ = json.Unmarshal(b, &ratioOptions)
+	if len(sizeOptions) != 4 || len(ratioOptions) != 8 || ratioOptions[0]["label"] != "宽屏" {
+		t.Fatalf("official options must be added without replacing user options: size=%+v ratio=%+v", sizeOptions, ratioOptions)
+	}
+	if schema["custom"]["default"] != "keep-me" || size["default"] != "2K" {
+		t.Fatalf("legacy custom fields/defaults must be preserved: %s", got.UISchema)
+	}
+	var persisted string
+	if err := conn.QueryRow(`SELECT ui_schema FROM model_configs WHERE id=?`, created.ID).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != string(legacy) {
+		t.Fatalf("read normalization must not mutate stored user config: %s", persisted)
+	}
+}
+
+func TestAgnesImageReadRepairsOnlyStockRequest(t *testing.T) {
+	conn := openTestDB(t)
+	defer conn.Close()
+	repo := NewSQLiteRepository(conn)
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+		want string
+	}{
+		{"stock", AgnesImageBasePath, `{"prompt":"{{prompt}}", "model":"agnes-image-2.5-flash"}`, AgnesImageRequest},
+		{"custom body", AgnesImageBasePath, `{"model":"agnes-image-2.5-flash","prompt":"{{prompt}}","pixels":"{{resolution}}"}`, ""},
+		{"custom path", "/custom/images", `{"model":"agnes-image-2.5-flash","prompt":"{{prompt}}"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := json.RawMessage(`{"resolution":{"default":"1024x1024"}}`)
+			created, err := repo.Create(ModelConfig{
+				Type: "image", Name: tc.name, ModelID: "local-" + tc.name,
+				BasePath: tc.path, UpstreamModelID: AgnesImageWireModelID,
+				RequestTemplate: json.RawMessage(tc.body), UISchema: schema,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := repo.GetByID(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantBody, wantSchema := tc.want, schema
+			if wantBody == "" {
+				wantBody = tc.body
+			} else {
+				wantSchema = NormalizeAgnesImageUISchema("image", AgnesImageWireModelID, schema)
+			}
+			if string(got.RequestTemplate) != wantBody || string(got.UISchema) != string(wantSchema) {
+				t.Fatalf("协议或参数定义不匹配: body=%s schema=%s", got.RequestTemplate, got.UISchema)
+			}
+			var stored string
+			if err := conn.QueryRow(`SELECT request_template FROM model_configs WHERE id=?`, created.ID).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != tc.body {
+				t.Fatalf("读取不得改写已存配置: %s", stored)
+			}
+		})
+	}
+}
+
 func TestImageProtocolFieldsRoundTrip(t *testing.T) {
 	conn := openTestDB(t)
 	defer conn.Close()

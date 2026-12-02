@@ -274,7 +274,7 @@ func TestBuildDynamicInputsEmptySchema(t *testing.T) {
 func TestBuildImageInputsGolden(t *testing.T) {
 	got := BuildImageInputs("", "上游文本",
 		map[string]any{"ratio": "1:1", "resolution": "1K", "n": float64(2)},
-		[]string{"https://example.com/a.png", "https://example.com/b.png"})
+		[]string{"https://example.com/a.png", "https://example.com/b.png"}, nil)
 	want := map[string]any{
 		"prompt": "上游文本", "ratio": "1:1", "resolution": "1K", "n": float64(2),
 		"size": "1024x1024", "width": 1024, "height": 1024,
@@ -302,7 +302,7 @@ func TestBuildVideoInputsGolden(t *testing.T) {
 }
 
 func TestBuildImageInputsNoPromptPlaceholder(t *testing.T) {
-	got := BuildImageInputs("   ", "", map[string]any{}, nil)
+	got := BuildImageInputs("   ", "", map[string]any{}, nil, nil)
 	if got["prompt"] != "(no prompt)" {
 		t.Fatalf("prompt = %v", got["prompt"])
 	}
@@ -327,7 +327,7 @@ func TestComposePrompt(t *testing.T) {
 		{"两边都空 → 占位符", "  ", "   ", "(no prompt)"},
 	}
 	for _, c := range cases {
-		if got := BuildImageInputs(c.prompt, c.fallback, nil, nil)["prompt"]; got != c.want {
+		if got := BuildImageInputs(c.prompt, c.fallback, nil, nil, nil)["prompt"]; got != c.want {
 			t.Errorf("%s: composePrompt(%q,%q) = %v, want %q", c.name, c.prompt, c.fallback, got, c.want)
 		}
 	}
@@ -337,7 +337,7 @@ func TestComposePrompt(t *testing.T) {
 // 恒覆盖 dynamic 里的同名键。调用方在 settings 里塞一个 size 不该污染结果。
 func TestDerivedKeysOverrideDynamicInputs(t *testing.T) {
 	got := BuildImageInputs("x", "",
-		map[string]any{"ratio": "1:1", "resolution": "1K", "size": "污染", "width": 1, "height": 2}, nil)
+		map[string]any{"ratio": "1:1", "resolution": "1K", "size": "污染", "width": 1, "height": 2}, nil, nil)
 	if got["size"] != "1024x1024" || got["width"] != 1024 || got["height"] != 1024 {
 		t.Fatalf("派生值必须覆盖 dynamic: %+v", got)
 	}
@@ -351,7 +351,7 @@ func TestBuildInputsEmptyMediaAreEmptyArraysNotNull(t *testing.T) {
 			t.Fatalf("缺 %s: %s", k, blob)
 		}
 	}
-	blob, _ = json.Marshal(BuildImageInputs("x", "", map[string]any{}, nil))
+	blob, _ = json.Marshal(BuildImageInputs("x", "", map[string]any{}, nil, nil))
 	if !strings.Contains(string(blob), `"images":[]`) {
 		t.Fatalf("缺 images:[]: %s", blob)
 	}
@@ -359,13 +359,80 @@ func TestBuildInputsEmptyMediaAreEmptyArraysNotNull(t *testing.T) {
 
 func TestBuildVideoInputsDefaultRatioIs169(t *testing.T) {
 	// 图片默认 1:1 / 1K，视频默认 16:9 / 720P —— 两者不同，混用会算出错误尺寸。
-	img := BuildImageInputs("x", "", map[string]any{}, nil)
+	img := BuildImageInputs("x", "", map[string]any{}, nil, nil)
 	vid := BuildVideoInputs("x", "", map[string]any{}, nil, nil, nil)
 	if img["size"] != "1024x1024" || vid["size"] != "1280x720" {
 		t.Fatalf("默认值串了: image=%v video=%v", img["size"], vid["size"])
 	}
 }
 
+// Agnes 的 size 是上游原生档位，不是 resolution 的像素字符串；dimensions 只用于
+// 节点几何 metadata，不能改写将要发送的 size。
+func TestBuildImageInputsPreservesNativeSizeAndUsesSchemaDimensions(t *testing.T) {
+	schema := json.RawMessage(`{"size":{"label":"清晰度","default":"2K","dimensions":{"2K":{"16:9":"2624x1472"}}},"ratio":{"default":"16:9"}}`)
+	got := BuildImageInputs("x", "", map[string]any{"size": "2K", "ratio": "16:9"}, nil, schema)
+	if got["size"] != "2K" {
+		t.Fatalf("native size must be preserved, got %v", got["size"])
+	}
+	if got["width"] != 2624 || got["height"] != 1472 {
+		t.Fatalf("schema dimensions metadata = %vx%v, want 2624x1472", got["width"], got["height"])
+	}
+	if _, ok := got["dimensions"]; ok {
+		t.Fatalf("dimensions metadata must not leak into inputs: %+v", got)
+	}
+}
+
+func TestBuildImageInputsNativeSizeWithoutDimensionsStillPreservesSize(t *testing.T) {
+	got := BuildImageInputs("x", "", map[string]any{"size": "2K", "ratio": "16:9"}, nil, nil)
+	if got["size"] != "2K" {
+		t.Fatalf("native size must survive without schema metadata, got %v", got["size"])
+	}
+}
+
+func TestBuildImageInputsNativeSizeIgnoresStaleResolution(t *testing.T) {
+	schema := json.RawMessage(`{"size":{"default":"2K","dimensions":{"2K":{"16:9":"2624x1472"}}},"ratio":{"default":"16:9"}}`)
+	got := BuildImageInputs("x", "", map[string]any{"size": "2K", "ratio": "16:9", "resolution": "1024x1024", "width": 1024, "height": 1024}, nil, schema)
+	if got["size"] != "2K" || got["width"] != 2624 || got["height"] != 1472 {
+		t.Fatalf("stale resolution must not override native size metadata: %+v", got)
+	}
+	if _, ok := got["resolution"]; ok {
+		t.Fatalf("stale resolution must not leak into native model inputs: %+v", got)
+	}
+}
+
+func TestBuildImageInputsEmptyResolutionPreservesDeclaredNativeSize(t *testing.T) {
+	schema := json.RawMessage(`{"resolution":{},"size":{}}`)
+	got := BuildImageInputs("x", "", map[string]any{"size": "2K", "resolution": "", "width": 1024, "height": 1024}, nil, schema)
+	want := map[string]any{"size": "2K", "prompt": "x", "images": []string{}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("空 resolution 不应覆盖原生档位或保留旧像素: got %+v want %+v", got, want)
+	}
+}
+
+func TestBuildImageInputsIgnoresSizeNotDeclaredByCurrentModel(t *testing.T) {
+	got := BuildImageInputs("x", "", map[string]any{"ratio": "16:9", "size": "2K"}, nil, json.RawMessage(`{"ratio":{}}`))
+	if got["size"] != "1280x720" || got["width"] != 1280 || got["height"] != 720 {
+		t.Fatalf("未声明的 size 不应替代派生尺寸: %+v", got)
+	}
+}
+
+func TestBuildImageInputsIgnoresInvalidNativeDimensions(t *testing.T) {
+	for _, dimensions := range []string{"0x0", "0x1024", "1024x0", "bogus", "1024x"} {
+		t.Run(dimensions, func(t *testing.T) {
+			schema := json.RawMessage(`{"size":{"dimensions":{"2K":{"16:9":"` + dimensions + `"}}}}`)
+			got := BuildImageInputs("x", "", map[string]any{"size": "2K", "ratio": "16:9"}, nil, schema)
+			if got["size"] != "2K" {
+				t.Fatalf("native size must survive invalid dimensions, got %v", got["size"])
+			}
+			if _, ok := got["width"]; ok {
+				t.Fatalf("invalid dimensions must not produce width: %+v", got)
+			}
+			if _, ok := got["height"]; ok {
+				t.Fatalf("invalid dimensions must not produce height: %+v", got)
+			}
+		})
+	}
+}
 func TestParseSnapshot(t *testing.T) {
 	snap, err := ParseSnapshot(json.RawMessage(`{"nodes":[{"id":"a"}],"connections":[{"id":"c"}]}`))
 	if err != nil || len(snap.Nodes) != 1 || len(snap.Connections) != 1 {

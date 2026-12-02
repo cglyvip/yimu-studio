@@ -235,6 +235,7 @@ export function LightPanel({ sourceNodeId, onClose }: Props) {
           fallbackPrompt: '',
           dynamicInputs,
           connectedImages,
+          uiSchema: selectedModel?.uiSchema,
         }),
         presetKey: LIGHT_CONTROL_PRESET_KEY,
         presetParams,

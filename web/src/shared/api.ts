@@ -379,6 +379,8 @@ export interface UISchemaField {
   label?: string;
   options: Array<{ value: string | number; label: string }>;
   default?: string | number;
+  // 原生尺寸档位 → 比例 → 实际像素尺寸；仅作本地预览/排版元数据。
+  dimensions?: Record<string, Record<string, string>>;
 }
 
 export interface ModelUISchema {

@@ -174,6 +174,7 @@ export function MultiAnglePanel({ sourceNodeId, onClose }: Props) {
           fallbackPrompt: '',
           dynamicInputs,
           connectedImages: [sourceImageUrl],
+          uiSchema: selectedModel?.uiSchema,
         }),
         presetKey: MULTI_ANGLE_PRESET_KEY,
         presetParams,

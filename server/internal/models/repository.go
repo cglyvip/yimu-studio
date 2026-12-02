@@ -330,5 +330,6 @@ func scanModelConfig(scanner modelConfigScanner) (*ModelConfig, error) {
 		m.GenControlRaw = json.RawMessage(genCtrl.String)
 	}
 	normalizeImageProtocolDefaults(&m)
+	applyAgnesImageCompatibility(&m)
 	return &m, nil
 }
