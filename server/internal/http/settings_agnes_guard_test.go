@@ -12,11 +12,41 @@ import (
 )
 
 // 所有 Key 都是测试夹具；这些测试仅操作临时 SQLite，不发目录或生成请求。
+// 显式建立升级前遗留预设，保留安全校验覆盖；不依赖已移除的创建路由。
 func agnesGuardConnection(t *testing.T, e *scEnv, region string, keys []string) apiConnectionView {
 	t.Helper()
-	return decodeTo[apiConnectionView](t, agnesOK(t, e.do, "POST", "/connections/agnes", map[string]any{
-		"region": region, "apiKeys": keys, "freeTrialConfirmed": true,
-	}))
+	preset, base := models.PresetAgnesCN, "https://api.agnes-ai.cn"
+	if region == "international" {
+		preset, base = models.PresetAgnesInternational, "https://apihub.agnes-ai.com"
+	}
+	c := models.APIConnection{
+		ID: "fixture-" + region, Name: "历史 Agnes " + region,
+		Preset: preset, FreeTrialConfirmed: true,
+		Endpoints: []models.ConnectionEndpoint{{BaseURL: base, CatalogPath: "/v1/models", APIKeys: keys}},
+	}
+	if err := e.models.CreateAPIConnection(c); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range agnesModelSpecs() {
+		localID := item.ModelID
+		if region == "international" {
+			localID = "agnes-international-" + item.ModelID
+		}
+		if _, err := e.models.Create(models.ModelConfig{
+			Type: item.Spec.Type, Name: item.Spec.Name, ModelID: localID,
+			BasePath: item.Spec.BasePath, Enabled: true, UserCreated: true,
+			ConnectionID: c.ID, UpstreamModelID: item.ModelID,
+			RequestTemplate: json.RawMessage(item.Spec.Request),
+			PollingTemplate: json.RawMessage(item.Spec.Polling), UISchema: json.RawMessage(item.Spec.UISchema),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := e.models.GetAPIConnection(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return toAPIConnectionView(stored)
 }
 
 func agnesGuardKeys(n int) []string {
@@ -197,7 +227,7 @@ func TestAgnesGuardConnectionUpdateCountsMergedKeys(t *testing.T) {
 	}
 }
 
-func TestAgnesGuardPresetPostCountsAllKeys(t *testing.T) {
+func TestAgnesGuardRemovedPresetPostCannotWriteKeys(t *testing.T) {
 	for _, mode := range []string{"create", "append", "replace"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newSCEnv(t)
@@ -217,8 +247,8 @@ func TestAgnesGuardPresetPostCountsAllKeys(t *testing.T) {
 				}
 			}
 			code, body := e.do("POST", "/connections/agnes", request)
-			if code != 400 || !strings.Contains(body, `"field":"apiKeys"`) {
-				t.Errorf("Agnes 总 Key 超过 50 必须拒绝，实际 %d %s", code, body)
+			if code != 404 && code != 405 {
+				t.Errorf("已移除的预设POST必须拒绝创建/追加/替换，实际 %d %s", code, body)
 			}
 			if mode == "create" {
 				connections, err := e.models.ListAPIConnections()
@@ -276,7 +306,7 @@ func TestAgnesGuardPresetEndpointAndCatalogStayRegional(t *testing.T) {
 }
 
 func TestAgnesGuardConfirmationCanBeRevoked(t *testing.T) {
-	for _, mode := range []string{"legacy-omitted-key", "same-explicit-key", "agnes-post"} {
+	for _, mode := range []string{"legacy-omitted-key", "same-explicit-key"} {
 		t.Run(mode, func(t *testing.T) {
 			e := newSCEnv(t)
 			c := agnesGuardConnection(t, e, "cn", agnesGuardKeys(1))
@@ -284,9 +314,6 @@ func TestAgnesGuardConfirmationCanBeRevoked(t *testing.T) {
 			request := map[string]any{"name": c.Name, "baseURL": c.BaseURL, "freeTrialConfirmed": false}
 			if mode == "same-explicit-key" {
 				request["apiKey"] = agnesGuardKeys(1)[0]
-			} else if mode == "agnes-post" {
-				method, path = "POST", "/connections/agnes"
-				request = map[string]any{"region": "cn", "freeTrialConfirmed": false}
 			}
 			code, body := e.do(method, path, request)
 			if code != 200 {
@@ -327,55 +354,49 @@ func TestAgnesGuardLegacyOmissionAndFiftyKeyBoundary(t *testing.T) {
 	}
 }
 
-func TestAgnesGuardAdoptsOrphanedModelsOnResave(t *testing.T) {
-	// 解绑（或删除连接）后残留的同名模型行不应永久阻塞重新保存 Agnes 连接；
-	// 其它连接仍在使用的同名行仍必须拒绝接管。
-	e := newSCEnv(t)
-	c := agnesGuardConnection(t, e, "international", agnesGuardKeys(1))
-	// 模拟解绑：把三行免费模型全部解绑（与 UI 删除连接前的清理一致）。
-	agged, err := e.models.List(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range agged {
-		if m.ConnectionID == c.ID {
-			m.ConnectionID = ""
-			if _, err := e.models.Update(m.ID, m); err != nil {
+func TestAgnesGuardRemovedPresetRouteDoesNotAdoptOrRebindModels(t *testing.T) {
+	for _, mode := range []string{"orphaned", "occupied"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newSCEnv(t)
+			c := agnesGuardConnection(t, e, "international", agnesGuardKeys(1))
+			targetConnectionID := ""
+			if mode == "occupied" {
+				targetConnectionID = agnesGuardConnection(t, e, "cn", agnesGuardKeys(1)).ID
+			}
+			rows, err := e.models.List(false)
+			if err != nil {
 				t.Fatal(err)
 			}
-		}
-	}
-	// 重新保存同一地区（Key 换新并确认）应接管孤儿行而不是 400。
-	if code, body := e.do("POST", "/connections/agnes", map[string]any{
-		"region": "international", "apiKeys": agnesGuardKeys(1), "replaceKeys": true, "freeTrialConfirmed": true,
-	}); code != 200 {
-		t.Fatalf("孤儿行应被接管，返回 %d %s", code, body)
-	}
-	for _, id := range []string{agnesTextModelID, agnesImageModelID, agnesVideoModelID} {
-		m, err := e.models.GetByModelID("agnes-international-" + id)
-		if err != nil {
-			t.Fatalf("免费模型 %s 应存在且绑定新连接: %v", id, err)
-		}
-		if m.ConnectionID == "" {
-			t.Fatalf("免费模型 %s 未绑定新连接", id)
-		}
-	}
-	// 另一连接占用的同名行必须继续拒绝，不能被抢走。
-	other := agnesGuardConnection(t, e, "cn", agnesGuardKeys(1))
-	for _, m := range agnesModelSpecs() {
-		// 国际站的三行已归属新连接；把它们的归属改成另一连接，模拟“同名行被占用”。
-		row, err := e.models.GetByModelID("agnes-international-" + m.ModelID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		row.ConnectionID = other.ID
-		if _, err := e.models.Update(row.ID, *row); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if code, body := e.do("POST", "/connections/agnes", map[string]any{
-		"region": "international", "apiKeys": agnesGuardKeys(1), "freeTrialConfirmed": true,
-	}); code != 400 || !strings.Contains(body, `"field":"modelId"`) {
-		t.Fatalf("被其它连接占用的同名行应拒绝接管，返回 %d %s", code, body)
+			for _, m := range rows {
+				if m.ConnectionID == c.ID {
+					m.ConnectionID = targetConnectionID
+					if _, err := e.models.Update(m.ID, m); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			beforeModels, err := e.models.List(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeConnections, err := e.models.ListAPIConnections()
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, body := e.do("POST", "/connections/agnes", map[string]any{
+				"region": "international", "apiKeys": []string{"fixture-removed-replacement-key"}, "replaceKeys": true, "freeTrialConfirmed": true,
+			})
+			if code != 404 && code != 405 {
+				t.Fatalf("已移除的预设路由必须拒绝重新绑定：%d %s", code, body)
+			}
+			afterModels, err := e.models.List(false)
+			if err != nil || !reflect.DeepEqual(beforeModels, afterModels) {
+				t.Fatalf("旧路由不能接管孤儿行或其它连接的模型：err=%v", err)
+			}
+			afterConnections, err := e.models.ListAPIConnections()
+			if err != nil || !reflect.DeepEqual(beforeConnections, afterConnections) {
+				t.Fatalf("旧路由不能修改任何连接或凭据：err=%v", err)
+			}
+		})
 	}
 }

@@ -40,8 +40,33 @@ func TestApplyFirstLaunchImportsSettingsWithoutFixedModels(t *testing.T) {
 		t.Fatalf("新库不应导入固定模型：模型数=%d err=%v", n, err)
 	}
 	for _, st := range s.Settings {
-		if got := settingByKey(t, conn, st.Key); got.Value != st.Value || got.Overrides != nil {
-			t.Fatalf("%s 与种子不一致", st.Key)
+		got := settingByKey(t, conn, st.Key)
+		if got.Overrides != nil {
+			t.Fatalf("%s 新装不应含用户覆盖：%v", st.Key, got.Overrides)
+		}
+		if st.Key == SettingBaseDomain {
+			if got.Value != st.Value {
+				t.Fatalf("%s 与种子不一致", st.Key)
+			}
+			continue
+		}
+		want := mustDecode(t, st.Value).(map[string]any)
+		switch st.Key {
+		case SettingCanvasLightControl, SettingCanvasMultiAngle, SettingGenImagePresets:
+			want["models"] = []any{}
+		case SettingCanvasPostprocess:
+			for _, row := range want["subtitleRemovalModels"].([]any) {
+				row.(map[string]any)["modelId"] = ""
+			}
+			want["upscaleModel"], want["whiteModelModel"] = "", ""
+		case SettingCanvasScript:
+			for _, row := range want["modelCandidates"].([]any) {
+				row.(map[string]any)["modelId"] = ""
+				row.(map[string]any)["displayName"] = ""
+			}
+		}
+		if !reflect.DeepEqual(mustDecode(t, got.Value), want) {
+			t.Fatalf("%s 应只清空模型绑定，保留其余默认配置：%s", st.Key, got.Value)
 		}
 	}
 	h, ok, err := readSeedHash(context.Background(), conn, DatasetModelCenter)
