@@ -1,7 +1,7 @@
 import { Alert, Button, Drawer, Form, Input, Select, Typography } from 'antd';
 import type { ConnectionView, ModelCreate, ModelType, ModelView } from '../api';
 import { TYPE_OPTIONS } from '../pages/modelForm';
-import { formToProtocol, ModelProtocolFields, protocolOptions, type ModelProtocolChoice, type ProtocolFormValues } from './ModelProtocolFields';
+import { formToProtocol, ModelProtocolFields, protocolOptions, videoProtocolPreset, type ModelProtocolChoice, type ProtocolFormValues } from './ModelProtocolFields';
 
 interface CreateFormValues extends ProtocolFormValues {
   name: string;
@@ -27,12 +27,15 @@ export function ManualModelDrawer({ initialType, initialConnectionId, connection
   const type = Form.useWatch('type', form) ?? initialType;
   const protocol = Form.useWatch('protocol', form);
   const selectedTemplate = typeof protocol === 'number' ? models.find((model) => model.id === protocol) : undefined;
+  const selectedPreset = videoProtocolPreset(protocol);
   const submit = (values: CreateFormValues) => {
     const { type, protocol, connectionId } = values;
     const modelId = values.modelId?.trim();
+    const preset = videoProtocolPreset(protocol);
     onCreate({
       name: values.name.trim(), type, upstreamModelId: values.upstreamModelId.trim(),
       ...(modelId && { modelId }), ...(connectionId && { connectionId }),
+      ...(preset ? preset.build(values.upstreamModelId.trim()) : {}),
       ...(typeof protocol === 'number' && { templateId: protocol }),
       ...(protocol === 'custom' && formToProtocol(values)),
     });
@@ -57,6 +60,11 @@ export function ManualModelDrawer({ initialType, initialConnectionId, connection
         {selectedTemplate && (
           <Typography.Paragraph type="secondary">
             沿用模板的路径（{selectedTemplate.basePath || '未设置'}）、轮询方式、输入格式和参数定义。请确认目标接口兼容。
+          </Typography.Paragraph>
+        )}
+        {selectedPreset && (
+          <Typography.Paragraph type="secondary">
+            内置的 {selectedPreset.label}：创建后会用你填的上游 Model ID 生成请求模板和轮询地址。
           </Typography.Paragraph>
         )}
         <Form.Item name="name" label="显示名称" rules={[{ required: true, whitespace: true, message: '请输入显示名称' }, { max: 64 }]}>

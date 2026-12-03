@@ -6,7 +6,7 @@
 //
 // 只存在内存里：端口和 token 每次启动都会变，**不要**把这里拼出来的地址写进画布
 // 或 localStorage。
-import { buildHttpUrl, type ServerInfo } from './server';
+import { buildHttpUrl, sidecarOrigin, wsOrigin, type ServerInfo } from './server';
 
 let session: ServerInfo | null = null;
 
@@ -67,5 +67,5 @@ export function resetSidecarSessionForTest(): void {
 export async function resolveSidecarWsEndpoint(path: string): Promise<{ url: string; token: string }> {
   const info = await currentSidecarSession();
   if (!info) throw new Error('本地服务会话未建立');
-  return { url: `ws://127.0.0.1:${info.port}${path}`, token: info.token };
+  return { url: `${wsOrigin(sidecarOrigin(info))}${path}`, token: info.token };
 }

@@ -1,7 +1,10 @@
 import { Form, Input } from 'antd';
 import type { CustomModelProtocol, ModelType, ModelView, UISchema } from '../api';
 
-export type ModelProtocolChoice = 'openai' | 'custom' | number;
+/** 视频上游没有统一的 OpenAI 兼容协议，内置几种确定能用的官方协议供选择。 */
+export type VideoProtocolPresetId = 'agnes-video-text' | 'agnes-video-reference';
+
+export type ModelProtocolChoice = 'openai' | 'custom' | VideoProtocolPresetId | number;
 
 const OPENAI_PROTOCOLS: Partial<Record<ModelType, string>> = {
   text: 'OpenAI 兼容 · 文本对话',
@@ -9,10 +12,80 @@ const OPENAI_PROTOCOLS: Partial<Record<ModelType, string>> = {
   audio: 'OpenAI 兼容 · 语音合成',
 };
 
+export interface ProtocolPreset {
+  value: VideoProtocolPresetId;
+  label: string;
+  /** 请求模板里的 model / 查询里的 model_name 会换成上游 Model ID，导入时才知道。 */
+  build: (wireId: string) => Required<Pick<CustomModelProtocol, 'basePath' | 'requestTemplate'>> & CustomModelProtocol;
+}
+
+// Agnes 官方文档：创建 POST /v1/videos（basePath=/v1/videos），查询 GET /agnesapi?video_id=&model_name=
+// （路径挂在域名根下，不走 /v1 前缀）。seconds 取 "4"–"12" 字符串，n 固定 1。
+const AGNES_VIDEO_UI: UISchema = {
+  duration: {
+    label: '时长', default: 5,
+    options: [4, 5, 6, 8, 10, 12].map((value) => ({ label: `${value} 秒`, value })),
+  },
+  size: {
+    label: '清晰度', default: '720P',
+    options: ['720P', '1080P', '1K', '2K'].map((value) => ({ label: value, value })),
+  },
+  ratio: {
+    label: '比例', default: '16:9',
+    options: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((value) => ({ label: value, value })),
+  },
+};
+
+function agnesVideoProtocol(wireId: string, mode: 'text' | 'reference') {
+  return {
+    basePath: '/v1/videos',
+    requestTemplate: {
+      model: wireId,
+      mode,
+      prompt: '{{prompt}}',
+      seconds: { $if: 'duration', $then: '{{duration}}', $else: '5' },
+      size: { $if: 'size', $then: '{{size}}', $else: '720P' },
+      aspect_ratio: { $if: 'ratio', $then: '{{ratio}}', $else: '16:9' },
+      n: 1,
+      ...(mode === 'reference' ? { images: '{{images}}' } : {}),
+    } as Record<string, unknown>,
+    pollingTemplate: {
+      method: 'GET',
+      path: `/agnesapi?video_id={{task_id}}&model_name=${wireId}`,
+      taskIdField: 'video_id',
+      statusField: 'status',
+      completedValue: 'completed',
+      failedValue: 'failed',
+      urlField: 'url',
+      interval: 5,
+      maxWait: 1800,
+    } as Record<string, unknown>,
+    uiSchema: AGNES_VIDEO_UI,
+  };
+}
+
+export const VIDEO_PROTOCOL_PRESETS: ProtocolPreset[] = [
+  {
+    value: 'agnes-video-text',
+    label: 'Agnes Video · 文生视频（官方异步接口）',
+    build: (wireId) => agnesVideoProtocol(wireId, 'text'),
+  },
+  {
+    value: 'agnes-video-reference',
+    label: 'Agnes Video · 图片参考生成（reference 模式）',
+    build: (wireId) => agnesVideoProtocol(wireId, 'reference'),
+  },
+];
+
+export function videoProtocolPreset(value: ModelProtocolChoice | undefined): ProtocolPreset | undefined {
+  return typeof value === 'string' ? VIDEO_PROTOCOL_PRESETS.find((preset) => preset.value === value) : undefined;
+}
+
 export function protocolOptions(type: ModelType, models: ModelView[], allowCustom = false) {
   const standard = OPENAI_PROTOCOLS[type];
   return [
     ...(standard ? [{ value: 'openai' as const, label: standard }] : []),
+    ...(type === 'video' ? VIDEO_PROTOCOL_PRESETS.map((preset) => ({ value: preset.value, label: preset.label })) : []),
     ...models.filter((m) => m.type === type).map((m) => ({ value: m.id, label: `${m.name} · ${m.upstreamModelId || m.modelId}` })),
     ...(allowCustom ? [{ value: 'custom' as const, label: '手动配置接口' }] : []),
   ];

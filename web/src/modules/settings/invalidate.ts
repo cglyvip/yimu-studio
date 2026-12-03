@@ -33,6 +33,7 @@ export const SETTINGS_QUERY_KEYS: readonly string[] = [
   'settings-general',
   'settings-datadir',
   'settings-app-version',
+  'settings-image-host',
 ];
 
 export function applySettingsQueryDefaults(qc: QueryClient): void {

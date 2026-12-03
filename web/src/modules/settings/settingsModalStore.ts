@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type SectionKey = 'general' | 'models' | 'cli' | 'storage' | 'diag';
+export type SectionKey = 'general' | 'models' | 'cli' | 'storage' | 'image-host' | 'diag';
 
 interface SettingsModalState {
   open: boolean;

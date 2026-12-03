@@ -3,7 +3,7 @@ import { Alert, Button, Card, Drawer, Select, Space, Spin, Typography } from 'an
 import { useQuery } from '@tanstack/react-query';
 import { connectionEndpoints, createModel, errorText, listConnectionModels, type ConnectionView, type ModelCreate, type ModelType, type ModelView } from '../api';
 import { TYPE_OPTIONS } from '../pages/modelForm';
-import { protocolOptions, type ModelProtocolChoice } from './ModelProtocolFields';
+import { protocolOptions, videoProtocolPreset, type ModelProtocolChoice } from './ModelProtocolFields';
 
 interface CatalogRow {
   id: string;
@@ -48,8 +48,11 @@ export function CatalogImportDrawer({ connection, models, onClose, onManual, onI
         return { ...row, error: '请选择模型类型和兼容的接口协议' };
       }
       if (importedType(id, type)) return { ...row, error: '此连接已添加该类型的同名模型' };
+      // 视频协议预设：请求模板里的 model / 查询里的 model_name 必须换成导入的上游 ID。
+      const preset = videoProtocolPreset(protocol);
       inputs.push({ id, model: {
         name: Array.from(id).slice(0, 64).join(''), type, upstreamModelId: id, connectionId: connection.id,
+        ...(preset ? preset.build(id) : {}),
         ...(typeof protocol === 'number' && { templateId: protocol }),
       } });
       return { ...row, error: undefined };
@@ -119,6 +122,9 @@ export function CatalogImportDrawer({ connection, models, onClose, onManual, onI
               {typeof row.protocol === 'number' && <Typography.Text type="secondary">
                 模板路径：{models.find((m) => m.id === row.protocol)?.basePath || '未设置'}
               </Typography.Text>}
+              {videoProtocolPreset(row.protocol) && (
+                <Typography.Text type="secondary">协议路径：/v1/videos，查询 /agnesapi（自动带上该模型 ID）</Typography.Text>
+              )}
               {row.error ? <Typography.Text role="alert" type="danger">{row.error}</Typography.Text> :
                 row.type && importedType(row.id, row.type) && <Typography.Text type="warning">此连接已添加该类型的同名模型</Typography.Text>}
             </Space>

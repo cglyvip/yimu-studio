@@ -40,4 +40,17 @@ describe('resolveSidecarWsEndpoint', () => {
     const { resolveSidecarWsEndpoint } = await import('./sidecarSession');
     await expect(resolveSidecarWsEndpoint('/ws')).rejects.toThrow();
   });
+
+  it('服务器模式：有 origin 时返回站点上的 wss 地址', async () => {
+    const { resolveSidecarWsEndpoint, setSidecarSessionLoader } = await import('./sidecarSession');
+    setSidecarSessionLoader(async () => ({
+      port: 443,
+      token: 'new',
+      origin: 'https://yimu.example.com',
+    }));
+    expect(await resolveSidecarWsEndpoint('/api/v1/agent/ws')).toEqual({
+      url: 'wss://yimu.example.com/api/v1/agent/ws',
+      token: 'new',
+    });
+  });
 });

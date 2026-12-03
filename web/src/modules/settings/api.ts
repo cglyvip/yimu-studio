@@ -297,3 +297,28 @@ export const getObjectStorage = () => request<ObjectStorageView>('GET', '/object
 export const saveObjectStorage = (b: ObjectStorageInput) => request<ObjectStorageView>('PUT', '/object-storage', b);
 export const clearObjectStorage = () => request<ObjectStorageView>('DELETE', '/object-storage');
 export const testObjectStorage = (b: ObjectStorageInput) => request<ProbeResult>('POST', '/object-storage/test', b);
+
+// ---- Chevereto 图床（仅发布参考图片，不替代音视频对象存储）----
+export interface ImageHostView {
+  enabled: boolean;
+  endpoint: string;
+  /** 服务端不回传 Key 或可恢复的掩码内容。 */
+  hasApiKey: boolean;
+  expiration: string;
+}
+export interface ImageHostInput {
+  enabled: boolean;
+  endpoint: string;
+  /** 空字符串或省略表示沿用原 Key；更换 endpoint 时必须显式填写。 */
+  apiKey?: string;
+  /** ISO 8601 duration，例如 P1D；空字符串表示不指定。 */
+  expiration: string;
+}
+export interface ImageHostProbeResult {
+  ok: boolean;
+  message: string;
+  url?: string;
+}
+export const getImageHost = () => request<ImageHostView>('GET', '/image-host');
+export const saveImageHost = (input: ImageHostInput) => request<ImageHostView>('PUT', '/image-host', input);
+export const testImageHost = (input: ImageHostInput) => request<ImageHostProbeResult>('POST', '/image-host/test', input);

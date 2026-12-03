@@ -11,7 +11,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: async () => '0.1.0' }));
 
 import { invoke } from '@tauri-apps/api/core';
-import { applyDataDirChange, deleteModel, getGeneral, patchModel, SettingsApiError, switchToExistingDataDir } from './api';
+import { applyDataDirChange, deleteModel, getGeneral, getImageHost, saveImageHost, testImageHost, patchModel, SettingsApiError, switchToExistingDataDir } from './api';
 
 const fetchMock = vi.fn();
 beforeEach(() => {
@@ -61,6 +61,23 @@ describe('settings api', () => {
   it('网络层失败（fetch 抛错）给中文提示，不透出英文 Failed to fetch', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(getGeneral()).rejects.toThrow('连接本地服务失败，请稍后重试');
+  });
+  it('图床读取、保存和测试上传使用独立接口及请求方法', async () => {
+    const view = { enabled: true, endpoint: 'https://images.example/api/1/upload', hasApiKey: true, expiration: 'P1D' };
+    // 每次请求都要新的 Response：Body 只能读一次，mockResolvedValue 复用同一个对象会让后续请求失败。
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(view), { status: 200 }));
+    await expect(getImageHost()).resolves.toEqual(view);
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:4321/api/v1/settings/image-host');
+    expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+    const input = { enabled: true, endpoint: view.endpoint, apiKey: '', expiration: 'P1D' };
+    await saveImageHost(input);
+    expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(input);
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ok: true, message: '上传成功' }), { status: 200 }));
+    await testImageHost(input);
+    expect(fetchMock.mock.calls[2][0]).toBe('http://127.0.0.1:4321/api/v1/settings/image-host/test');
+    expect(fetchMock.mock.calls[2][1].method).toBe('POST');
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual(input);
   });
   it('applyDataDirChange 调用 Tauri 命令', async () => {
     await applyDataDirChange('/Volumes/X/data');

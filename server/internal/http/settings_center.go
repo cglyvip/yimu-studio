@@ -118,8 +118,9 @@ type SettingsCenterDeps struct {
 	DynamicTools  AgentDynamicToolService
 	// ObjectStore 为 nil 时不注册 /object-storage/test（其余对象存储接口只依赖 Settings）。
 	ObjectStore ObjectStoreProber
-	DataDir     string
-	Version     string
+	// 图床设置直接从 Settings repository 读写，探测器在 handler 内按需构造，避免将密钥依赖扩散到路由装配。
+	DataDir string
+	Version string
 }
 
 // settingsRouteRegistrars 由各 handler 文件在 init() 里追加；路径相对 /api/v1/settings。

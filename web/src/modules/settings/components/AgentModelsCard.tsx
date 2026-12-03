@@ -80,7 +80,7 @@ export function AgentModelsCard({ models }: { models: ModelView[] }) {
   return (
     <Card title="Agent 角色模型">
       <Typography.Paragraph type="secondary">
-        为不同 Agent 角色选择本地已启用的文本模型。选择“未配置”会清空该角色绑定；参数按角色保存，清空绑定后暂不显示，重新绑定该角色会沿用上次设置。温度和输出上限留空表示保持已有值，不会重置。
+        为不同 Agent 角色选择本地已启用的文本模型。画布 Agent 面板顶部的「新对话」下拉是会话列表，不是模型切换；要在此处切换主模型，请选择「画布 Agent 主模型」并点保存。未绑定主模型时 Agent 无法回复。参数按角色保存，清空绑定后暂不显示，重新绑定该角色会沿用上次设置。温度和输出上限留空表示保持已有值，不会重置。
       </Typography.Paragraph>
       {query.isError && <Typography.Text type="danger">读取 Agent 配置失败：{errorText(query.error)}</Typography.Text>}
       <Space direction="vertical" size={16} style={{ width: '100%' }}>

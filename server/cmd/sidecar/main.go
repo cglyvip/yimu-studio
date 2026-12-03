@@ -20,6 +20,7 @@ import (
 	"log"
 	"net"
 	nethttp "net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -73,22 +74,45 @@ func run() error {
 	dataDir := flag.String("data-dir", "", "数据目录（必填）")
 	origins := flag.String("origins", defaultOrigins, "允许的 Origin，逗号分隔")
 	pythonHome := flag.String("python-home", "", "内置 Python 目录（缺省按 sidecar 位置查找）")
+	// ── 服务器模式 ── 桌面端不传这些，行为与以前完全一致。
+	listen := flag.String("listen", "127.0.0.1:0", "监听地址，服务器模式用 0.0.0.0:8787")
+	tokenFile := flag.String("token-file", "", "从文件读网页 token（服务器模式；不传则仍从 stdin 读并等待壳退出）")
+	cliTokenFile := flag.String("cli-token-file", "", "从文件读 CLI token（缺省随机生成）")
+	publicURL := flag.String("public-url", "", "对外访问地址（如 https://yimu.example.com），用于媒体链接与 Host/Origin 白名单")
+	webDir := flag.String("web-dir", "", "静态站点目录（web/dist）；为空时只提供接口")
+	extraHosts := flag.String("hosts", "", "额外允许的 Host，逗号分隔；--public-url 的主机会自动加入")
 	flag.Parse()
 	if *dataDir == "" {
 		return errors.New("缺少 --data-dir")
 	}
+	// 服务器模式：token 从文件读，不为 stdin 的 EOF 退出（容器里 stdin 通常是 /dev/null）。
+	serverMode := *tokenFile != ""
 	if err := ensurePrivateDir(*dataDir); err != nil {
 		return fmt.Errorf("创建数据目录: %w", err)
 	}
 
-	stdin := bufio.NewReader(os.Stdin)
-	token, err := readToken(stdin, "token")
-	if err != nil {
-		return err
-	}
-	cliToken, err := readToken(stdin, "CLI token")
-	if err != nil {
-		return err
+	var token, cliToken string
+	var stdin *bufio.Reader
+	var err error
+	if serverMode {
+		if token, err = readTokenFile(*tokenFile, "token"); err != nil {
+			return err
+		}
+		if *cliTokenFile != "" {
+			if cliToken, err = readTokenFile(*cliTokenFile, "CLI token"); err != nil {
+				return err
+			}
+		} else if cliToken, err = randomHex(32); err != nil {
+			return err
+		}
+	} else {
+		stdin = bufio.NewReader(os.Stdin)
+		if token, err = readToken(stdin, "token"); err != nil {
+			return err
+		}
+		if cliToken, err = readToken(stdin, "CLI token"); err != nil {
+			return err
+		}
 	}
 	if cliToken == token {
 		return errors.New("CLI token 不得与网页 token 相同")
@@ -120,11 +144,32 @@ func run() error {
 		log.Printf("AI 角色库内置数据: 共 %d、新增 %d、更新 %d、删除 %d", res.Total, res.Inserted, res.Updated, res.Deleted)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return fmt.Errorf("监听端口: %w", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
+
+	// 对外地址：桌面端就是本机 127.0.0.1；服务器模式用 --public-url，媒体链接和 CORS 都按它来。
+	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	originsList := splitOrigins(*origins)
+	hosts := localHosts(port)
+	if *publicURL != "" {
+		base, origin, host, err := parsePublicURL(*publicURL)
+		if err != nil {
+			ln.Close()
+			return err
+		}
+		baseURL = base
+		originsList = appendUnique(originsList, origin)
+		hosts = appendUnique(hosts, host)
+	}
+	hosts = appendUnique(hosts, splitOrigins(*extraHosts)...)
+	if serverMode && *publicURL == "" && *extraHosts == "" {
+		// 不知道对外域名，Host 白名单只会把正常访问挡掉；记一条警告，部署文档要求配 --public-url。
+		hosts = nil
+		log.Print("警告：服务器模式未配置 --public-url/--hosts，已关闭 Host 头校验（请在前面放反向代理并配置对外域名）")
+	}
 
 	mediaToken, err := randomHex(32)
 	if err != nil {
@@ -137,7 +182,7 @@ func run() error {
 	}
 	storage, err := assets.NewLocalStorage(assets.LocalConfig{
 		Root:    filepath.Join(*dataDir, "media"),
-		BaseURL: fmt.Sprintf("http://127.0.0.1:%d", port),
+		BaseURL: baseURL,
 		Token:   mediaToken,
 	})
 	if err != nil {
@@ -149,8 +194,8 @@ func run() error {
 		Token:          token,
 		CLIToken:       cliToken,
 		MediaToken:     mediaToken,
-		AllowedOrigins: splitOrigins(*origins),
-		AllowedHosts:   localHosts(port),
+		AllowedOrigins: originsList,
+		AllowedHosts:   hosts,
 	}, *dataDir, version)
 	if err != nil {
 		ln.Close()
@@ -192,10 +237,23 @@ func run() error {
 	// 生成结果回写画布后经 Agent Hub 推 canvas_changed。
 	attachCanvasNotifier(a, agentW.Hub)
 
+	// 服务器模式：静态站点由 sidecar 直接提供（token 走 URL 一次性登录，见 web/src/shared/server.ts）。
+	var web *webServer
+	if *webDir != "" {
+		if web, err = newWebServer(*webDir); err != nil {
+			ln.Close()
+			return err
+		}
+	}
+
 	apphttp.MustWire(a.deps)
 	apphttp.MustWireCLI(a.deps)
+	handler := apphttp.NewRouter(a.deps)
+	if web != nil {
+		handler = serveWeb(web, handler)
+	}
 	srv := &nethttp.Server{
-		Handler: apphttp.NewRouter(a.deps),
+		Handler: handler,
 		// 防慢速请求头占满连接。
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -211,11 +269,14 @@ func run() error {
 	workers = append(workers, goDone(func() { <-ctx.Done(); <-a.deps.Agent.Done() }))
 	workers = append(workers, bgWorkers...)
 
-	go func() {
-		waitForShutdown(stdin)
-		log.Print("收到退出信号（stdin），sidecar 正在关闭")
-		cancel()
-	}()
+	// 服务器模式没有壳：不监听 stdin（容器里 stdin 是 /dev/null，读到 EOF 会立刻退出）。
+	if stdin != nil {
+		go func() {
+			waitForShutdown(stdin)
+			log.Print("收到退出信号（stdin），sidecar 正在关闭")
+			cancel()
+		}()
+	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
@@ -350,6 +411,60 @@ func readToken(r *bufio.Reader, label string) (string, error) {
 		return "", fmt.Errorf("%s 长度超过 %d", label, maxTokenLen)
 	}
 	return token, nil
+}
+
+// readTokenFile 读服务器模式的 token 文件：一行文本，长度规则与 stdin 一致。
+// 文件权限由部署方保证（容器里用 secret 或只读挂载）。
+func readTokenFile(path, label string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("读取 %s 文件: %w", label, err)
+	}
+	token := strings.TrimSpace(string(b))
+	if len(token) < 32 {
+		return "", fmt.Errorf("%s 长度不足 32", label)
+	}
+	if len(token) > maxTokenLen {
+		return "", fmt.Errorf("%s 长度超过 %d", label, maxTokenLen)
+	}
+	return token, nil
+}
+
+// parsePublicURL 把 --public-url 拆成三份：媒体基地址（可带路径前缀）、Origin（协议+主机）、Host 头。
+// 只接受 http/https，避免把 javascript: 之类的东西拼进媒体地址。
+func parsePublicURL(raw string) (base, origin, host string, err error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", "", "", fmt.Errorf("--public-url 无效: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", "", "", fmt.Errorf("--public-url 只支持 http/https，收到 %q", u.Scheme)
+	}
+	if u.Host == "" {
+		return "", "", "", errors.New("--public-url 缺少主机名")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", "", "", errors.New("--public-url 不能带查询参数或片段")
+	}
+	base = u.Scheme + "://" + u.Host + strings.TrimRight(u.Path, "/")
+	origin = u.Scheme + "://" + u.Host
+	return base, origin, u.Host, nil
+}
+
+// appendUnique 追加非空且未出现过的值（保持顺序）。
+func appendUnique(list []string, values ...string) []string {
+	seen := make(map[string]bool, len(list))
+	for _, v := range list {
+		seen[v] = true
+	}
+	for _, v := range values {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		list = append(list, v)
+	}
+	return list
 }
 
 // waitForShutdown 阻塞到 stdin 上出现一行 SHUTDOWN 或 EOF（壳退出、崩溃、被强杀都会关管道）。

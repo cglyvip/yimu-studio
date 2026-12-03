@@ -2,7 +2,7 @@
 // 视觉结构源自 ChatPanel，数据层的区别：
 //   - REST 聊天补全 → 经 AgentClient 走 WebSocket
 //   - ChatMessageRecord[]   → AgentMessage[]（来自 useAgentStore）
-//   - 模型下拉            → skill chip + skill 选择按钮
+//   - 模型下拉            → 顶栏主模型选择器 + skill chip/选择按钮
 //
 // 注意：agent thread 的 CRUD 在 API 上还是只读的（暂时没有 delete/rename
 // 端点），所以会话下拉里跳过了那些操作。
@@ -12,7 +12,6 @@ import { nanoid } from 'nanoid';
 import {
   Bot,
   ChevronDown,
-  Check,
   Copy,
   ImagePlus,
   Loader2,
@@ -51,6 +50,9 @@ import { SkillPopover } from './SkillPopover';
 import type { Artifact, ContentBlock, Mention } from './types';
 import { buildWsUrl, getServerInfo } from '@/shared/server';
 import { resolveSidecarWsEndpoint } from '@/shared/sidecarSession';
+import { getAgentModels, updateAgentModels, type ModelView } from '@/modules/settings/api';
+import { listModels } from '@/modules/settings/api';
+import { AgentModelSelector } from './AgentModelSelector';
 
 export interface AgentPanelProps {
   projectId: number;
@@ -131,6 +133,12 @@ export function AgentPanel({ projectId, open, width, onWidthChange, onClose, onA
   const [selectedSkill, setSelectedSkill] = useState<AgentSkillDTO | null>(null);
   const [mentionActive, setMentionActive] = useState<{ query: string } | null>(null);
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [modelOptions, setModelOptions] = useState<ModelView[]>([]);
+  const [plannerModelId, setPlannerModelId] = useState<string | null>(null);
+  const [modelLoading, setModelLoading] = useState(false);
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelRequestVersion, setModelRequestVersion] = useState(0);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
   // sending 与 thread 绑定（记「哪个 thread 在等回复」而不是布尔值）：
   // 布尔版本下，sending 中切到另一个末条为已完成 assistant 的线程，完成检测
@@ -164,6 +172,8 @@ export function AgentPanel({ projectId, open, width, onWidthChange, onClose, onA
   // 完成检测要看 sendingThreadId 自己的消息表——它未必是当前展示的 thread。
   const messagesByThread = useAgentStore((s) => s.messages);
   const connectionState = useAgentStore((s) => s.connectionState);
+  const currentPlannerModel = modelOptions.find((model) => model.modelId === plannerModelId);
+  const availablePlannerModels = modelOptions.filter((model) => model.type === 'text' && model.enabled);
 
   const clientRef = useRef<AgentClient | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -254,6 +264,39 @@ export function AgentPanel({ projectId, open, width, onWidthChange, onClose, onA
   // 的帧没有 pending 气泡可挂、会被整批丢弃，且不再有任何 re-hydrate 触发点——
   // 这里记下来，等连接恢复 / action_end 帧到达时补 hydrate，保证最终态最终对齐。
   const watchdogFiredThreadsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setModelLoading(true);
+    setModelError(null);
+    Promise.all([getAgentModels(), listModels()])
+      .then(([agentModels, models]) => {
+        if (cancelled) return;
+        setPlannerModelId(agentModels.roles.find((role) => role.role === 'planner')?.modelId ?? null);
+        setModelOptions(models);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setModelError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => { if (!cancelled) setModelLoading(false); });
+    return () => { cancelled = true; };
+  }, [open, modelRequestVersion]);
+
+  const selectPlannerModel = async (modelId: string) => {
+    setModelSaving(true);
+    setModelError(null);
+    try {
+      const updated = await updateAgentModels({ roles: [{ role: 'planner', modelId }] });
+      setPlannerModelId(updated.roles.find((role) => role.role === 'planner')?.modelId ?? modelId);
+      setModelOptions(await listModels());
+    } catch (error) {
+      setModelError(error instanceof Error ? error.message : String(error));
+      setModelRequestVersion((value) => value + 1);
+    } finally {
+      setModelSaving(false);
+    }
+  };
 
   // 启动 WS client
   useEffect(() => {
@@ -838,7 +881,17 @@ export function AgentPanel({ projectId, open, width, onWidthChange, onClose, onA
             </>
           )}
         </div>
-        <span className="text-[10px] text-muted-foreground shrink-0">{connectionState}</span>
+        <AgentModelSelector
+          models={modelOptions}
+          selectedModelId={plannerModelId}
+          selectedModelName={currentPlannerModel?.name}
+          loading={modelLoading}
+          saving={modelSaving}
+          error={modelError}
+          onSelect={(modelId) => void selectPlannerModel(modelId)}
+          onRetry={() => setModelRequestVersion((value) => value + 1)}
+        />
+        <span className="text-[10px] text-muted-foreground shrink-0" title={modelError ? `模型配置错误：${modelError}` : undefined}>{connectionState}</span>
         <button
           className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer bg-transparent border-none p-0"
           onClick={onClose}
@@ -908,6 +961,9 @@ export function AgentPanel({ projectId, open, width, onWidthChange, onClose, onA
           都放在同一个圆角卡片里）。 */}
       <div className="border-t border-border px-3 py-2 shrink-0 relative">
         {/* 发送失败（WS 未连通）的内联报错。连接恢复或下次发送成功时清除。 */}
+        {!modelLoading && !modelError && !plannerModelId && (
+          <div className="px-1 pb-1.5 text-[11px] text-amber-400">尚未配置 Agent 主模型；请点顶部模型选择器选用一个已启用的文本模型。</div>
+        )}
         {sendError && (
           <div className="px-1 pb-1.5 text-[11px] text-red-400">{sendError}</div>
         )}

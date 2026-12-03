@@ -16,6 +16,7 @@ import (
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/events"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/generation"
 	apphttp "github.com/qq788538-dotcom/tvmao-drama/server/internal/http"
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/imagehost"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/library"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/localauth"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
@@ -96,7 +97,8 @@ func wire(conn *sql.DB, storage *assets.LocalStorage, auth localauth.Config, dat
 		GenerationRepersist: genW.Repersist,
 	}
 
-	genW.Gen.SetMediaPublisher(publisher)
+	// 图片优先走用户配置的 Chevereto 图床，视频/音频仍走对象存储；图床未启用时整体退回对象存储。
+	genW.Gen.SetMediaPublisher(imagehost.NewPublisher(settings.NewSQLiteRepository(conn), storage, publisher))
 
 	// ── 用户端接口 ──
 	settingsRepo := settings.NewSQLiteRepository(conn)

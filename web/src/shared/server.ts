@@ -1,13 +1,14 @@
 // 前端与本地 sidecar 之间的唯一入口：端口和 token 只从这里取。
 // sidecar 的端口每次启动都不同，所以**任何地方都不要把拼好的地址存起来**
-// ——存进画布的话，重启后全部失效。
+// ——存进画布的话，重启后全部失效。（服务器模式例外：只把 token 存进 localStorage，
+// 地址永远取当前页面的 origin，换域名/端口都不会失效。）
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
 
-/** 不在 Tauri 壳里（纯浏览器调试）：没有 sidecar 可连。 */
+/** 不在 Tauri 壳里（纯浏览器调试）：没有 sidecar 可连。服务器模式下用它表示“还没登录/令牌不对”。 */
 export class NotTauriError extends Error {
-  constructor() {
-    super('请在桌面应用中运行');
+  constructor(message = '请在桌面应用中运行') {
+    super(message);
     this.name = 'NotTauriError';
   }
 }
@@ -60,16 +61,107 @@ export function browserSession(): ServerInfo | null {
   }
 }
 
-function invoke<T>(...a: [cmd: string, args?: Record<string, unknown>]): Promise<T> {
-  if (isTauri()) return tauriInvoke<T>(...a);
-  const session = browserSession();
-  if (session) {
-    const [cmd] = a;
-    // 浏览器模式下 sidecar 由启动脚本管，前端无法重启它：restart 直接返回当前会话
-    if (cmd === 'server_info' || cmd === 'restart_sidecar') return Promise.resolve(session as T);
-    if (cmd === 'sidecar_status') return Promise.resolve({ status: 'ready' } as T);
+/*
+ * 服务器模式（生产构建、浏览器直接打开部署在服务器上的站点）。
+ *
+ * sidecar 用 `--web-dir` 把 web/dist 一起发出去，用户只有一条访问路径：
+ * 用 https://域名/?token=<令牌> 打开（令牌长度 ≥32，部署时由 --token-file 指定）。
+ * 这里读到 token 后存进 localStorage 并从地址栏去掉；之后在任何标签页、任何路由都直接可用。
+ * 只存 token 不存地址：地址永远取当前页面的 origin，换域名/端口不会失效。
+ * 本地开发（import.meta.env.DEV）走上面的浏览器验证模式，不会进这里。
+ */
+const WEB_SESSION_KEY = 'yimu.serverSession';
+const WEB_TOKEN_PARAM = 'token';
+
+/** 当前页面是否可能处于服务器模式（生产构建的普通浏览器）。单测（MODE=test）按生产构建处理。 */
+export function webModeAvailable(): boolean {
+  const prod = !import.meta.env.DEV || import.meta.env.MODE === 'test';
+  return prod && typeof window !== 'undefined' && !isTauri();
+}
+
+function webPort(): number {
+  const port = Number(window.location.port);
+  if (Number.isInteger(port) && port > 0 && port < 65536) return port;
+  return window.location.protocol === 'https:' ? 443 : 80;
+}
+
+/** 读 URL 里的一次性 token（读到就存下来并从地址栏去掉），读不到再读 localStorage。 */
+function readWebToken(): string | null {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has(WEB_TOKEN_PARAM)) {
+      const fromUrl = url.searchParams.get(WEB_TOKEN_PARAM) ?? '';
+      // 无效参数也去掉，免得刷新时反复出现在地址栏。
+      url.searchParams.delete(WEB_TOKEN_PARAM);
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      if (fromUrl.length >= 32) {
+        window.localStorage.setItem(WEB_SESSION_KEY, fromUrl);
+        return fromUrl;
+      }
+    }
+    const saved = window.localStorage.getItem(WEB_SESSION_KEY);
+    return saved && saved.length >= 32 ? saved : null;
+  } catch {
+    return null;
   }
-  return Promise.reject(new NotTauriError());
+}
+
+/** 服务器模式的会话；没有 token（还没登录）时返回 null，由 SidecarGate 显示登录页。 */
+export function webSession(): ServerInfo | null {
+  if (!webModeAvailable()) return null;
+  const token = readWebToken();
+  return token ? { port: webPort(), token, origin: window.location.origin } : null;
+}
+
+/** 登录页用：存下 token 并清缓存，调用方随后 reload 即可重新走 getServerInfo。 */
+export function saveWebSessionToken(raw: string): void {
+  const token = raw.trim();
+  if (token.length < 32) throw new Error('访问令牌长度不足 32 位，请检查是否复制完整');
+  window.localStorage.setItem(WEB_SESSION_KEY, token);
+  cached = null;
+}
+
+export function clearWebSessionToken(): void {
+  try {
+    window.localStorage.removeItem(WEB_SESSION_KEY);
+  } catch {
+    // 非浏览器环境
+  }
+  cached = null;
+}
+
+// 服务器模式下验证过的 token：只验证一次，之后复用（token 换了就是新的会话）。
+const verifiedWebTokens = new Set<string>();
+
+/** 服务器模式：先确认 token 能通过鉴权，免得令牌写错后整页都是 401。网络问题交给后续请求报错。 */
+async function assertWebToken(info: ServerInfo): Promise<void> {
+  if (verifiedWebTokens.has(info.token)) return;
+  try {
+    const res = await fetch(`${sidecarOrigin(info)}/api/v1/ping`, { headers: authHeaders(info) });
+    if (res.status === 401 || res.status === 403) {
+      verifiedWebTokens.delete(info.token);
+      throw new NotTauriError('访问令牌无效或已被更换，请重新登录');
+    }
+    if (res.ok) verifiedWebTokens.add(info.token);
+  } catch (e) {
+    if (e instanceof NotTauriError) throw e;
+    // 网络不通（离线、服务刚重启）：让后续请求去报错，不在这里挡住启动。
+  }
+}
+
+async function invoke<T>(...a: [cmd: string, args?: Record<string, unknown>]): Promise<T> {
+  if (isTauri()) return tauriInvoke<T>(...a);
+  const browser = browserSession();
+  const web = browser ? null : webSession();
+  const session = browser ?? web;
+  if (session) {
+    if (web) await assertWebToken(web);
+    const [cmd] = a;
+    // 服务器模式 / 浏览器验证模式下 sidecar 不归前端管：restart 直接返回当前会话
+    if (cmd === 'server_info' || cmd === 'restart_sidecar') return session as T;
+    if (cmd === 'sidecar_status') return { status: 'ready' } as T;
+  }
+  throw new NotTauriError();
 }
 
 function listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<UnlistenFn> {
@@ -80,6 +172,13 @@ function listen<T>(name: string, cb: (e: { payload: T }) => void): Promise<Unlis
 export interface ServerInfo {
   port: number;
   token: string;
+  /** 服务器模式：站点的对外地址（如 https://yimu.example.com）。桌面端没有这个字段，按本机 127.0.0.1 拼。 */
+  origin?: string;
+}
+
+/** sidecar 的对外基地址：桌面端是本机回环地址，服务器模式是站点 origin。 */
+export function sidecarOrigin(info: ServerInfo): string {
+  return info.origin ?? `http://127.0.0.1:${info.port}`;
 }
 
 let cached: Promise<ServerInfo> | null = null;
@@ -181,7 +280,7 @@ export class DataDirSwitchError extends Error {
 }
 
 export function buildHttpUrl(info: ServerInfo, path: string): string {
-  return `http://127.0.0.1:${info.port}${path}`;
+  return `${sidecarOrigin(info)}${path}`;
 }
 
 function withToken(url: string, token: string): string {
@@ -198,9 +297,14 @@ export function buildEventSourceUrl(info: ServerInfo, path: string): string {
   return withToken(buildHttpUrl(info, path), info.token);
 }
 
+/** http(s) 换成 ws(s)：服务器模式的站点走 https，WebSocket 也必须是 wss。 */
+export function wsOrigin(origin: string): string {
+  return origin.replace(/^http/, 'ws');
+}
+
 /** 浏览器没法给 WebSocket 握手设请求头，token 同样放查询参数。 */
 export function buildWsUrl(info: ServerInfo, path: string): string {
-  return withToken(`ws://127.0.0.1:${info.port}${path}`, info.token);
+  return withToken(`${wsOrigin(sidecarOrigin(info))}${path}`, info.token);
 }
 
 export function authHeaders(info: ServerInfo): { Authorization: string } {
@@ -216,4 +320,5 @@ export function resetServerInfoForTest(): void {
   } catch {
     // 非浏览器环境
   }
+  clearWebSessionToken();
 }
