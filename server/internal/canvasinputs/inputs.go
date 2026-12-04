@@ -24,6 +24,7 @@ package canvasinputs
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -169,6 +170,11 @@ type uiSchemaField struct {
 		Value any    `json:"value"`
 		Label string `json:"label"`
 	} `json:"options"`
+	// Dimensions 是可选的像素元数据：dimensions[档位][比例] → "宽x高"。
+	// 只有 size 是上游原生档位（如 Agnes 的 "1K"/"2K"，不是像素串）的模型才带；
+	// 仅用于节点几何 metadata（width/height），绝不进生成 inputs——上游不认识
+	// 这张表，发出去就是多余字段。
+	Dimensions map[string]map[string]string `json:"dimensions"`
 }
 
 // BuildDynamicInputs 遍历模型 uiSchema，节点 settings 有值就用，否则取 schema default。
@@ -215,21 +221,51 @@ func composePrompt(prompt, fallback string) string {
 
 // BuildImageInputs 组装图片生成的最终 inputs。
 //
-// 键的写入顺序等价于前端的 `{prompt, ...dynamic, size, width, height, images, image}`：
-// size/width/height 在展开之后，所以**恒覆盖** dynamic 里的同名键。
-func BuildImageInputs(prompt, fallbackPrompt string, dynamic map[string]any, images []string) map[string]any {
-	ratio := stringOr(dynamic["ratio"], "1:1")
-	resolution := stringOr(dynamic["resolution"], "1K")
-	res := CalculateResolution(ratio, resolution)
-
+// 与前端同构：当前 schema 声明的非空 resolution 优先，按比例派生像素尺寸。
+// 否则保留声明的原生 size（如 Agnes 的 "2K"），只从 dimensions[档位][比例]
+// 派生宽高，查不到就不写。没有 schema 时按动态输入判断；没有尺寸输入时沿用 1K 兜底。
+func BuildImageInputs(prompt, fallbackPrompt string, dynamic map[string]any, images []string, schema json.RawMessage) map[string]any {
 	out := map[string]any{}
 	for k, v := range dynamic {
 		out[k] = v
 	}
 	out["prompt"] = composePrompt(prompt, fallbackPrompt)
-	out["size"] = res.Str
-	out["width"] = res.W
-	out["height"] = res.H
+
+	var fields map[string]json.RawMessage
+	if len(schema) > 0 && json.Unmarshal(schema, &fields) != nil {
+		fields = nil
+	}
+	// 当前 schema 未声明的值可能来自上一个模型，不能用来决定尺寸。
+	declared := func(key string) bool {
+		return fields == nil || (len(fields[key]) > 0 && string(fields[key]) != "null")
+	}
+	ratio := stringOr(dynamic["ratio"], "1:1")
+	resolution, size := "", ""
+	if declared("resolution") {
+		resolution = stringOr(dynamic["resolution"], "")
+	} else {
+		delete(out, "resolution")
+	}
+	if declared("size") {
+		size = stringOr(dynamic["size"], "")
+	}
+	if resolution == "" && size != "" {
+		delete(out, "resolution")
+		delete(out, "width")
+		delete(out, "height")
+		var sizeField struct {
+			Dimensions map[string]map[string]string `json:"dimensions"`
+		}
+		if json.Unmarshal(fields["size"], &sizeField) == nil {
+			if w, h, ok := parseWxH(sizeField.Dimensions[size][ratio]); ok {
+				out["width"], out["height"] = w, h
+			}
+		}
+	} else {
+		res := CalculateResolution(ratio, stringOr(resolution, "1K"))
+		out["size"], out["width"], out["height"] = res.Str, res.W, res.H
+	}
+
 	out["images"] = nonNil(images)
 	// 前端是 `image: connectedImages[0]`，空数组时值为 undefined —— JSON 里
 	// 该键**不存在**。写成 "" 会让上游收到一张空图 URL。
@@ -242,6 +278,20 @@ func BuildImageInputs(prompt, fallbackPrompt string, dynamic map[string]any, ima
 // DerivedVideoSize 是 CLI 的视频派生 size 来源类型。它序列化时仍是旧像素字符串，
 // 只用于 generation 精确识别旧 resolution-only 输入，不作为额外字段进入 JSON。
 type DerivedVideoSize string
+
+// parseWxH 解析 "2624x1472" 形状的宽高串；解析失败返回 false，调用方不写该键。
+func parseWxH(s string) (int, int, bool) {
+	m := explicitSizeRe.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, 0, false
+	}
+	w, errW := strconv.Atoi(m[1])
+	h, errH := strconv.Atoi(m[2])
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return w, h, true
+}
 
 // BuildVideoInputs 组装视频生成的最终 inputs。
 func BuildVideoInputs(prompt, fallbackPrompt string, dynamic map[string]any, images, videos, audios []string) map[string]any {

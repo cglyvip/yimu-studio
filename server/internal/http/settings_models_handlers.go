@@ -249,7 +249,7 @@ func (h *modelSettingsHandler) create(w nethttp.ResponseWriter, r *nethttp.Reque
 			}
 		}
 	} else {
-		m, err = defaultCustomModel(body.Type, wireID)
+		m, err = defaultCustomModel(body.Type, wireID, body.customModelProtocol)
 	}
 	if err != nil {
 		scWriteError(w, err)

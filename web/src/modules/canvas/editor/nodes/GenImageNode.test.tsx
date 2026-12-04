@@ -244,6 +244,42 @@ describe('GenImageNode lightbox', () => {
     expect(screen.queryByText(/internal-1k-variant/)).toBeNull();
   });
 
+  it('Agnes 原生档位在旧画布残留 resolution 时仍显示正确像素并校准节点比例', async () => {
+    const agnesModel: ModelConfig = {
+      ...imageModel,
+      modelId: 'agnes-image-2.5-flash',
+      name: 'Agnes Image',
+      uiSchema: {
+        ratio: { default: '1:1', options: [{ value: '1:1', label: '1:1' }, { value: '16:9', label: '16:9' }] },
+        size: {
+          label: '清晰度', default: '2K',
+          options: [{ value: '1K', label: '1K' }, { value: '2K', label: '2K' }],
+          dimensions: { '1K': { '16:9': '1312x736' }, '2K': { '16:9': '2624x1472' } },
+        },
+      },
+    };
+    vi.mocked(listRuntimeModels).mockResolvedValue([agnesModel]);
+    useCanvasStore.setState({
+      nodes: [{
+        id: 'image-1', type: 'gen-image', x: 0, y: 0, width: 280, height: 280,
+        status: 'idle', settings: { modelId: agnesModel.modelId, ratio: '16:9', size: '2K', resolution: '2048x2048' },
+      }],
+      selectedIds: new Set(['image-1']),
+    });
+    renderNode();
+
+    await waitFor(() => {
+      const node = useCanvasStore.getState().nodes.find((item) => item.id === 'image-1')!;
+      expect(node.width).toBe(499);
+      expect(node.height).toBe(280);
+    });
+    expect(await screen.findByText('16:9 · 2K')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('16:9 · 2K'));
+    expect(screen.getByRole('button', { name: /2K.*2624x1472/ })).toBeInTheDocument();
+    expect(screen.queryByText('2048x2048')).toBeNull();
+  });
+
   it('shows a wide responsive model menu without truncating long names', async () => {
     vi.mocked(listRuntimeModels).mockResolvedValue([
       { ...imageModel, name: longImageModelName },

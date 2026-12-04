@@ -40,6 +40,7 @@ import {
   MULTI_ANGLE_PRESET_KEY,
 } from '@/shared/api';
 import { calculateResolution, nodeBoxFromDims } from '../utils/resolution';
+import { resolveImageSize } from '../utils/generationInputs';
 import { groupPresets, splitPresetColumns, PRESET_COL_W } from '../utils/presetMenu';
 import { PresetIcon } from '../utils/presetIcon';
 import { pokerStackOffset } from '../utils/pokerStack';
@@ -270,10 +271,12 @@ export function GenImageNode({ id }: { id: string }) {
   const schemaEntries = Object.entries(uiSchema).filter(([, v]) => v != null) as Array<[string, UISchemaField]>;
   const ratioField = uiSchema.ratio;
   const resolutionField = uiSchema.resolution;
+  const sizeField = resolutionField ? undefined : uiSchema.size;
   const nField = uiSchema.n;
-  // 除 ratio/resolution/n 之外的任何字段都在工具栏右侧渲染成一个普通的 pill
-  // （比如视频模型上的 duration——这里没有，但保持和 GenVideoNode 一致的约定）。
-  const otherSchemaEntries = schemaEntries.filter(([k]) => !['ratio', 'resolution', 'n'].includes(k));
+  // 同时定义 resolution 和 size 的自定义模型，仍独立显示 size 选项。
+  const otherSchemaEntries = schemaEntries.filter(([k]) =>
+    !['ratio', 'resolution', 'n'].includes(k) && (k !== 'size' || !sizeField),
+  );
 
   const settingValue = (key: string, defaultValue?: string | number) => {
     const v = node.settings?.[key];
@@ -283,24 +286,25 @@ export function GenImageNode({ id }: { id: string }) {
 
   const ratioValue = String(settingValue('ratio', ratioField?.default ?? '1:1'));
   const resolutionValue = String(settingValue('resolution', resolutionField?.default ?? ''));
+  const imageSizeValue = String(settingValue('size', sizeField?.default ?? ''));
   const nValue = settingValue('n', nField?.default ?? 1);
 
-  // 用*真实输出尺寸*（而不只是 ratio 字符串）来驱动节点宽高比——无论
-  // `resolution` 是抽象档位（1K/2K/…）还是显式的 "WxH"，也无论模型是否暴露
-  // `ratio` 字段，都能工作。手动 resize 被禁用（NodeShell `resizable={false}`）。
-  //
-  // 宽度变化时，我们还会把 `x` 平移半个 delta，让节点的水平中心在画布上保持
-  // 不动。下面的 prompt 面板锚在节点的 `left: 50%`，所以这样能让 prompt 面板
-  // 视觉上保持静止，只有预览框围着它缩放。
+  // 布局与请求共用尺寸解析；没有精确像素时，仅布局按当前比例兜底。
+  const resolvedImageSize = resolveImageSize(
+    { ratio: ratioValue, resolution: resolutionValue, size: settingValue('size', uiSchema.size?.default) },
+    uiSchema,
+  );
+  const fallback = calculateResolution(ratioValue, '1K');
+  const { width: targetW, height: targetH } = nodeBoxFromDims(
+    resolvedImageSize.width ?? fallback.w,
+    resolvedImageSize.height ?? fallback.h,
+  );
   useEffect(() => {
-    const { w, h } = calculateResolution(ratioValue, resolutionValue);
-    if (!w || !h) return;
-    const { width: targetW, height: targetH } = nodeBoxFromDims(w, h);
     if (node.width !== targetW || node.height !== targetH) {
       const newX = node.x + (node.width - targetW) / 2;
       updateNode(id, { x: newX, width: targetW, height: targetH });
     }
-  }, [ratioValue, resolutionValue, id, updateNode, node.x, node.width, node.height]);
+  }, [targetW, targetH, id, updateNode, node.x, node.width, node.height]);
 
   // 只要这个 gen-image 节点持有一个进行中的异步任务，就恢复/驱动 polling。
   // 同 PreviewNode 的循环，但锚在 gen-image 节点自身上，这样结果落到
@@ -619,6 +623,7 @@ export function GenImageNode({ id }: { id: string }) {
           fallbackPrompt,
           dynamicInputs,
           connectedImages,
+          uiSchema,
         }),
         // 预设只传 key，不做任何 prompt 拼接——正文对前端保密，拼接收口在服务端。
         // 带参数的预设再附上用户已选的维度（可为空对象——缺失维度服务端落 default，
@@ -650,7 +655,8 @@ export function GenImageNode({ id }: { id: string }) {
     field?.options.find((o) => String(o.value) === value)?.label ?? value;
   const ratioPillLabel = [
     ratioField ? optionLabel(ratioField, ratioValue) : '',
-    optionLabel(resolutionField, resolutionValue),
+    resolutionField ? optionLabel(resolutionField, resolutionValue) : '',
+    sizeField ? optionLabel(sizeField, imageSizeValue) : '',
   ]
     .filter((v) => v !== '' && v != null)
     .join(' · ');
@@ -1086,10 +1092,10 @@ export function GenImageNode({ id }: { id: string }) {
               )}
             </div>
 
-            {(ratioField || resolutionField) && (
+            {(ratioField || resolutionField || sizeField) && (
               <span className="w-px h-5 bg-border/60 shrink-0" aria-hidden />
             )}
-            {(ratioField || resolutionField) && (
+            {(ratioField || resolutionField || sizeField) && (
               <div className="relative">
                 <PillButton
                   active={openPopover === 'ratio'}
@@ -1100,34 +1106,42 @@ export function GenImageNode({ id }: { id: string }) {
                   </PillButton>
                 {openPopover === 'ratio' && (
                   <Popover onClose={() => setOpenPopover(null)} width={380}>
-                    {resolutionField && (
-                      <div className="p-3 pb-1.5">
-                        <div className="text-[12px] text-muted-foreground mb-2">{resolutionField.label || '画质'}</div>
-                        <div className="bg-[#333333] rounded-xl p-1">
-                          <div
-                            className="grid gap-1"
-                            style={{ gridTemplateColumns: `repeat(${Math.max(2, Math.min(4, resolutionField.options.length))}, 1fr)` }}
-                          >
-                            {resolutionField.options.map((o) => {
-                              const active = String(o.value) === resolutionValue;
-                              return (
-                                <button
-                                  key={String(o.value)}
-                                  type="button"
-                                  onMouseDown={(e) => e.stopPropagation()}
-                                  onClick={(e) => { e.stopPropagation(); updateNodeSettings(id, { resolution: o.value }); persistNodeById(id); }}
-                                  className={`px-3 py-2 rounded-[10px] text-[13px] font-medium border-none cursor-pointer transition-colors ${
-                                    active ? 'bg-[#4d4d4d] text-foreground' : 'bg-transparent text-sidebar-foreground hover:bg-[#3d3d3d]'
-                                  }`}
-                                >
-                                  {o.label}
-                                </button>
-                              );
-                            })}
+                    {(resolutionField || sizeField) && (() => {
+                      const field = resolutionField ?? sizeField!;
+                      const isNativeSize = !resolutionField && !!sizeField;
+                      const activeValue = isNativeSize ? imageSizeValue : resolutionValue;
+                      const settingKey = isNativeSize ? 'size' : 'resolution';
+                      return (
+                        <div className="p-3 pb-1.5">
+                          <div className="text-[12px] text-muted-foreground mb-2">{field.label || (isNativeSize ? '尺寸' : '画质')}</div>
+                          <div className="bg-[#333333] rounded-xl p-1">
+                            <div
+                              className="grid gap-1"
+                              style={{ gridTemplateColumns: `repeat(${Math.max(2, Math.min(4, field.options.length))}, 1fr)` }}
+                            >
+                              {field.options.map((o) => {
+                                const active = String(o.value) === activeValue;
+                                const pixels = isNativeSize ? sizeField?.dimensions?.[String(o.value)]?.[ratioValue] : undefined;
+                                return (
+                                  <button
+                                    key={String(o.value)}
+                                    type="button"
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => { e.stopPropagation(); updateNodeSettings(id, { [settingKey]: o.value }); persistNodeById(id); }}
+                                    className={`px-3 py-2 rounded-[10px] text-[13px] font-medium border-none cursor-pointer transition-colors ${
+                                      active ? 'bg-[#4d4d4d] text-foreground' : 'bg-transparent text-sidebar-foreground hover:bg-[#3d3d3d]'
+                                    }`}
+                                  >
+                                    <span className="block">{o.label}</span>
+                                    {pixels && <span className="block text-[10px] opacity-60">{pixels}</span>}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                     {ratioField && (
                       <div className="p-3 pt-1.5">
                         <div className="text-[12px] text-muted-foreground mb-2">{ratioField.label || '比例'}</div>

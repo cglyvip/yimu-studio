@@ -98,7 +98,13 @@ export function AddAssetDialog({
         projectId: currentProjectId()!,
         nodeId: newId,
         modelId: effectiveModelId,
-        inputs: buildImageGenerationInputs({ prompt, fallbackPrompt: '', dynamicInputs, connectedImages: [] }),
+        inputs: buildImageGenerationInputs({
+          prompt,
+          fallbackPrompt: '',
+          dynamicInputs,
+          connectedImages: [],
+          uiSchema: selectedModel?.uiSchema,
+        }),
       });
       // taskId 落库后 gen-image 节点自己的 polling effect 接管进度与回写。
       useCanvasStore.getState().updateNode(newId, { taskId: result.taskId });

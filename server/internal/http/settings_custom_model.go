@@ -67,8 +67,14 @@ func newCustomModelID() (string, error) {
 	return "custom-" + hex.EncodeToString(b[:]), nil
 }
 
-func defaultCustomModel(kind, wireID string) (models.ModelConfig, error) {
+func defaultCustomModel(kind, wireID string, protocol customModelProtocol) (models.ModelConfig, error) {
 	m := models.ModelConfig{Type: kind}
+	if kind == "image" && wireID == models.AgnesImageWireModelID && protocol.empty() {
+		m.BasePath = models.AgnesImageBasePath
+		m.RequestTemplate = json.RawMessage(models.AgnesImageRequest)
+		m.UISchema = models.NormalizeAgnesImageUISchema(kind, wireID, nil)
+		return m, nil
+	}
 	body := map[string]any{"model": wireID}
 	switch kind {
 	case "text":
