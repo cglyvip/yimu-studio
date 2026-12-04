@@ -169,10 +169,10 @@ func (p *Publisher) Publish(ctx context.Context, mediaKey string) (string, error
 				return "", err
 			}
 			url, err := p.upload(ctx, c, path.Base(mediaKey), body)
-				if err != nil {
-					return "", errors.New(redact(err.Error(), c.APIKey))
-				}
-				return url, nil
+			if err != nil {
+				return "", redactError(err, c.APIKey)
+			}
+			return url, nil
 		}
 	}
 	if p.fallback != nil && p.fallback.Configured() {
@@ -229,9 +229,29 @@ func (p *Publisher) upload(ctx context.Context, c Config, name string, data []by
 	return uploadImage(ctx, p.client, c, name, data)
 }
 
+// redactedError 把上游错误文案脱敏后再对外暴露，同时保留原始错误链：
+// errors.Is/As 仍能匹配 context.Canceled、*url.Error 等，重试与超时语义不被破坏。
+type redactedError struct {
+	err     error
+	message string
+}
+
+func (e *redactedError) Error() string { return e.message }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// redact 遮蔽 Key 并压平换行。图床响应体由第三方控制，换行会让一条错误在日志里
+// 伪造出多行条目，因此这里统一替换成空格。
 func redact(message, key string) string {
 	if key != "" {
 		message = strings.ReplaceAll(message, key, "***")
 	}
-	return message
+	return strings.Join(strings.Fields(message), " ")
+}
+
+// redactError 包装上游错误：文案脱敏，错误链保留。
+func redactError(err error, key string) error {
+	if err == nil {
+		return nil
+	}
+	return &redactedError{err: err, message: redact(err.Error(), key)}
 }

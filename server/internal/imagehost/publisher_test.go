@@ -2,6 +2,8 @@ package imagehost
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -155,5 +157,48 @@ func TestProbeRedactsKeyAndRequiresHTTPS(t *testing.T) {
 	p := NewPublisher(memSettings{}, nil, nil)
 	if got := p.Probe(context.Background(), Config{Enabled: true, Endpoint: "http://x/api/1/upload", APIKey: "k"}); got.OK || got.Message == "" {
 		t.Fatalf("http endpoint must fail: %+v", got)
+	}
+}
+
+// 图床错误经过脱敏后仍必须保留错误链：调用方靠 errors.Is 区分取消/超时，
+// 用 errors.New 重建会把 context.Canceled 变成一个无关的普通错误。
+func TestPublishKeepsErrorChainAfterRedaction(t *testing.T) {
+	const apiKey = "mock-imagehost-key-not-real"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"status_code":200,"success":{"code":0},"error":{"message":"invalid key `+apiKey+`"}}`)
+	}))
+	defer server.Close()
+	settings := memSettings{}
+	if err := Save(settings, Config{Enabled: true, Endpoint: server.URL + "/api/1/upload", APIKey: apiKey}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPublisher(settings, memObjects{"a.png": []byte("\x89PNG\r\n\x1a\n")}, nil)
+	p.client = server.Client()
+
+	_, err := p.Publish(context.Background(), "a.png")
+	if err == nil || strings.Contains(err.Error(), apiKey) {
+		t.Fatalf("错误须脱敏，got %v", err)
+	}
+	// 脱敏后的文案不能带换行：否则第三方响应可以伪造多行日志。
+	if strings.ContainsAny(err.Error(), "\r\n") {
+		t.Fatalf("错误文案不得包含换行：%q", err.Error())
+	}
+	// 错误链仍然可穿透到下游 sentinel。
+	wrapped := redactError(fmt.Errorf("外层: %w", context.Canceled), apiKey)
+	if !errors.Is(wrapped, context.Canceled) {
+		t.Fatalf("脱敏必须保留 errors.Is 语义，got %v", wrapped)
+	}
+	if got := wrapped.Error(); got != "外层: context canceled" {
+		t.Fatalf("脱敏文案应保持原文（无 Key 时不改动），got %q", got)
+	}
+}
+
+func TestRedactStripsNewlines(t *testing.T) {
+	got := redact("bad\nkey mock-k\r\ninjected line", "mock-k")
+	if strings.ContainsAny(got, "\r\n") || strings.Contains(got, "mock-k") {
+		t.Fatalf("换行与 Key 都应被清理，got %q", got)
+	}
+	if !strings.Contains(got, "injected line") {
+		t.Fatalf("清理换行不应吞掉内容，got %q", got)
 	}
 }
