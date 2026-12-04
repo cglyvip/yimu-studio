@@ -26,12 +26,15 @@ type modelConnResult struct {
 	ModelID string `json:"modelId"`
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	KeyOnly bool   `json:"keyOnly,omitempty"` // 账户接口只证明鉴权，不代表能合成或有额度。
 }
 
-type connGroupKey struct{ baseURL, apiKey, catalogPath string }
+type connGroupKey struct {
+	baseURL, apiKey, catalogPath string
+	fishAudio                    bool
+}
 
-// testConnection 逐个解析每个模型的上游，按 (地址, Key) 分组，每组只 GET 一次 /v1/models，
-// 再按模型 ID 是否在返回列表里判定。不发任何计费的生成请求。
+// testConnection 按上游连接分组。通用模型只读目录，Fish Audio 只读账户接口；不发合成请求。
 func (h *modelSettingsHandler) testConnection(w nethttp.ResponseWriter, r *nethttp.Request) {
 	list, err := h.d.Models.List(false)
 	if err != nil {
@@ -56,8 +59,10 @@ func (h *modelSettingsHandler) testConnection(w nethttp.ResponseWriter, r *netht
 			results[i].Message = "未配置上游地址或 API Key"
 			continue
 		}
-		k := connGroupKey{base, key, m.ConnectionCatalogPath}
-		if m.ConnectionID != "" && k.catalogPath == "" {
+		k := connGroupKey{baseURL: base, apiKey: key, catalogPath: m.ConnectionCatalogPath, fishAudio: m.UsesFishAudioTTS()}
+		if k.fishAudio {
+			k.catalogPath = "" // Fish 同一组凭据只查一次，不受目录栏设置影响。
+		} else if m.ConnectionID != "" && k.catalogPath == "" {
 			k.catalogPath = "/v1/models"
 		}
 		if _, ok := groups[k]; !ok {
@@ -74,6 +79,13 @@ func (h *modelSettingsHandler) testConnection(w nethttp.ResponseWriter, r *netht
 		go func(k connGroupKey, idxs []int) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if k.fishAudio {
+				msg, ok := checkFishAudioKey(r.Context(), k.baseURL, k.apiKey)
+				for _, i := range idxs {
+					results[i].OK, results[i].Message, results[i].KeyOnly = ok, msg, true
+				}
+				return
+			}
 			var ids map[string]bool
 			var errMsg string
 			if k.catalogPath == "" {
@@ -162,6 +174,37 @@ func fetchUpstreamModelIDs(ctx context.Context, baseURL, apiKey string) (map[str
 		ids[d.ID] = true
 	}
 	return ids, ""
+}
+
+// checkFishAudioKey 使用 SDK 的只读账户接口；不检查余额，也不提交合成任务。
+func checkFishAudioKey(ctx context.Context, baseURL, apiKey string) (string, bool) {
+	base, err := models.FishAudioOrigin(baseURL)
+	if err != nil {
+		return err.Error(), false
+	}
+	req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, base+"/wallet/self/api-credit", nil)
+	if err != nil {
+		return "无法构造 Fish Audio 账户查询", false
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Accept", "application/json")
+	client := *modelConnTestClient
+	client.CheckRedirect = func(*nethttp.Request, []*nethttp.Request) error { return nethttp.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return "无法连接 Fish Audio 账户接口", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Sprintf("Fish Audio 账户查询失败（HTTP %d），请检查服务地址和 API Key", resp.StatusCode), false
+	}
+	var account struct {
+		Credit json.RawMessage `json:"credit"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&account); err != nil || len(account.Credit) == 0 || string(account.Credit) == "null" {
+		return "Fish Audio 未返回有效的账户信息", false
+	}
+	return "Fish Audio API Key 鉴权通过；未合成音频，不代表免费额度可用", true
 }
 
 func redactKey(s, key string) string {

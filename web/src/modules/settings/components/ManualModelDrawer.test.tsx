@@ -28,6 +28,24 @@ describe('新增自定义模型', () => {
     expect(String(input.pollingTemplate.path)).toContain('model_name=agnes-video-2.5-flash');
   });
 
+  it.each(['s3-pro-free', 's2.1-pro-free'])('音频模型可手动添加 Fish Audio 的 %s，不把模型写进请求体', async (id) => {
+    const onCreate = vi.fn();
+    render(<AntApp><ManualModelDrawer initialType="audio" initialConnectionId="fish-fixture"
+      connections={[{ id: 'fish-fixture', name: 'Fish Audio', baseURL: 'https://api.fish.audio', catalogPath: '/v1/models', apiKeyMasked: '••••' }]}
+      models={[]} saving={false} onCreate={onCreate} onClose={() => {}} /></AntApp>);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '接口协议' }));
+    fireEvent.click(await screen.findByText('Fish Audio · 免费语音合成'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '上游 Model ID' }));
+    fireEvent.click(await screen.findByText(id, { selector: '.ant-select-item-option-content' }));
+    fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: `Fish ${id}` } });
+    fireEvent.change(screen.getByLabelText('Fish Audio 音色 ID'), { target: { value: 'fixture-voice' } });
+    fireEvent.click(screen.getByRole('button', { name: /创\s*建\s*模\s*型/ }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalledWith({
+      name: `Fish ${id}`, type: 'audio', upstreamModelId: id, connectionId: 'fish-fixture', basePath: '/v1/tts',
+      requestTemplate: { $protocol: 'fish-audio-tts', text: '{{prompt}}', format: 'mp3', reference_id: 'fixture-voice' },
+    }));
+  });
+
   it('视频类型下能选首尾帧 keyframe 模式', async () => {
     renderDrawer();
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '接口协议' }));

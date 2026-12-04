@@ -327,7 +327,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*SubmitResult,
 
 	// 输入数量约束（gen_control.inputLimits）：与 uiSchema 白名单
 	// 同一梯队，违约在建行/冻结之前拒绝。未配置的模型 len==0 直接放行。
-	if err := validateInputLimits(model.InputLimits(), input.Inputs); err != nil {
+	if err := validateModelInputLimits(model, input.Inputs); err != nil {
 		return nil, err
 	}
 
@@ -620,6 +620,12 @@ func (s *Service) callAndComplete(ctx context.Context, taskID, lease int64, mode
 }
 
 func (s *Service) callUpstream(ctx context.Context, client *upstream.Client, apiKey string, model *models.ModelConfig, payload []byte, preparedImages []preparedImageInput) (*upstream.CallResult, error) {
+	if model.UsesFishAudioTTS() {
+		if model.Type != "audio" || model.BasePath != models.FishAudioTTSPath {
+			return nil, errors.New("Fish Audio 需要音频模型和 /v1/tts 请求路径")
+		}
+		return client.CallFishAudioTTS(ctx, apiKey, model.WireModelID(), payload)
+	}
 	if model.ImageRequestMode == models.ImageRequestModeOpenAIImageEdits && len(preparedImages) > 0 {
 		path := model.BasePath
 		if path == "/v1/images/generations" {

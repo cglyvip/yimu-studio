@@ -4,7 +4,23 @@ import type { CustomModelProtocol, ModelType, ModelView, UISchema } from '../api
 /** 视频上游没有统一的 OpenAI 兼容协议，内置几种确定能用的官方协议供选择。 */
 export type VideoProtocolPresetId = 'agnes-video-text' | 'agnes-video-keyframe' | 'agnes-video-reference';
 
-export type ModelProtocolChoice = 'openai' | 'custom' | VideoProtocolPresetId | number;
+export const FISH_AUDIO_TTS = 'fish-audio-tts' as const;
+export const FISH_AUDIO_FREE_MODELS = ['s3-pro-free', 's2.1-pro-free'] as const;
+
+export type ModelProtocolChoice = 'openai' | 'custom' | VideoProtocolPresetId | typeof FISH_AUDIO_TTS | number;
+
+export function fishAudioProtocol(referenceId?: string): CustomModelProtocol {
+  const voice = referenceId?.trim();
+  return {
+    basePath: '/v1/tts',
+    requestTemplate: {
+      $protocol: FISH_AUDIO_TTS,
+      text: '{{prompt}}',
+      format: 'mp3',
+      ...(voice ? { reference_id: voice } : {}),
+    },
+  };
+}
 
 const OPENAI_PROTOCOLS: Partial<Record<ModelType, string>> = {
   text: 'OpenAI 兼容 · 文本对话',
@@ -103,6 +119,8 @@ export function protocolOptions(type: ModelType, models: ModelView[], allowCusto
   return [
     ...(standard ? [{ value: 'openai' as const, label: standard }] : []),
     ...(type === 'video' ? VIDEO_PROTOCOL_PRESETS.map((preset) => ({ value: preset.value, label: preset.label })) : []),
+    // Fish Audio 使用手动添加，不通过 OpenAI 风格的模型目录导入。
+    ...(type === 'audio' && allowCustom ? [{ value: FISH_AUDIO_TTS, label: 'Fish Audio · 免费语音合成' }] : []),
     ...models.filter((m) => m.type === type).map((m) => ({ value: m.id, label: `${m.name} · ${m.upstreamModelId || m.modelId}` })),
     ...(allowCustom ? [{ value: 'custom' as const, label: '手动配置接口' }] : []),
   ];

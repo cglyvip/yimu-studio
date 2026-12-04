@@ -50,7 +50,7 @@ func (h *modelSettingsHandler) prepareRoutingPatch(m *models.ModelConfig, p Mode
 			if !validCustomModelID(next.UpstreamModelID) {
 				return next, nil, scValidation("upstreamModelId", "请输入有效的上游模型 ID")
 			}
-			if len(p.RequestTemplate) == 0 && next.UpstreamModelID != m.WireModelID() {
+			if len(p.RequestTemplate) == 0 && next.UpstreamModelID != m.WireModelID() && !m.UsesFishAudioTTS() {
 				raw, err := cloneRequestTemplate(m.RequestTemplate, m.WireModelID(), next.UpstreamModelID)
 				if err != nil {
 					return next, nil, scValidation("requestTemplate", "请同时更新自定义请求模板中的模型 ID")

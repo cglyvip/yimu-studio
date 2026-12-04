@@ -196,6 +196,7 @@ export interface ModelConnectionResult {
   modelId: string;
   ok: boolean;
   message: string;
+  keyOnly?: boolean;
 }
 /** 一次测试全部模型的连接。 */
 export const testModelConnections = () => request<{ results: ModelConnectionResult[] }>('POST', '/models/test-connection');

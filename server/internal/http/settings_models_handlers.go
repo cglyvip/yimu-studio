@@ -244,7 +244,7 @@ func (h *modelSettingsHandler) create(w nethttp.ResponseWriter, r *nethttp.Reque
 				scWriteError(w, scValidation("type", "模板与模型类型不一致"))
 				return
 			}
-			if len(body.RequestTemplate) == 0 {
+			if len(body.RequestTemplate) == 0 && !template.UsesFishAudioTTS() {
 				m.RequestTemplate, err = cloneRequestTemplate(template.RequestTemplate, template.WireModelID(), wireID)
 			}
 		}
@@ -269,6 +269,10 @@ func (h *modelSettingsHandler) create(w nethttp.ResponseWriter, r *nethttp.Reque
 	m.ConnectionBaseURL, m.ConnectionAPIKey, m.ConnectionCatalogPath = "", "", ""
 	m.UpstreamBaseURL, m.UpstreamAPIKey = "", ""
 	m.AdminNote, m.PriceNote, m.BillingConfigRaw = "", "", nil
+	if err := h.validateFishAudioProtocol(m); err != nil {
+		scWriteError(w, err)
+		return
+	}
 	if err := h.validateAgnesProtocol(m); err != nil {
 		scWriteError(w, err)
 		return
@@ -422,6 +426,10 @@ func (h *modelSettingsHandler) patch(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	// 先校验合并后的完整协议，再写入名称等其它字段，避免非法协议造成部分更新。
+	if err := h.validateFishAudioProtocol(next); err != nil {
+		scWriteError(w, err)
+		return
+	}
 	if err := h.validateAgnesProtocol(next); err != nil {
 		scWriteError(w, err)
 		return

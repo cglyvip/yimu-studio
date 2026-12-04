@@ -55,7 +55,7 @@ func (s *Service) SubmitTx(ctx context.Context, tx *sql.Tx, input SubmitInput) (
 
 	// 输入数量约束（gen_control.inputLimits）：与 uiSchema 白名单
 	// 同一梯队，违约在建行/冻结之前拒绝。未配置的模型 len==0 直接放行。
-	if err := validateInputLimits(model.InputLimits(), input.Inputs); err != nil {
+	if err := validateModelInputLimits(model, input.Inputs); err != nil {
 		return nil, err
 	}
 

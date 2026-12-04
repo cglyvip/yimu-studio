@@ -23,6 +23,31 @@ var mediaKinds = []struct{ kind, inputsKey, label string }{
 	{"audio", "audios", "音频"},
 }
 
+// validateModelInputLimits 在建行、冻结或发布参考素材之前拒绝 Fish Audio 未接入的媒体输入。
+func validateModelInputLimits(model *models.ModelConfig, inputs map[string]any) error {
+	if model.UsesFishAudioTTS() {
+		for _, mk := range mediaKinds {
+			if hasFishMediaInput(inputs[mk.inputsKey]) || hasFishMediaInput(inputs[mk.kind]) {
+				return &InputLimitError{Msg: "Fish Audio 免费预设仅支持文本合成，不接收参考素材。如需指定声音，请在模型设置中填音色 ID。"}
+			}
+		}
+	}
+	return validateInputLimits(model.InputLimits(), inputs)
+}
+
+func hasFishMediaInput(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return v != ""
+	case []string, []any:
+		return countMediaInputs(v) > 0
+	default:
+		return true
+	}
+}
+
 // validateInputLimits 按模型 inputLimits 对归一化后的 inputs 做数量校验。
 // 与 validateInputsAgainstUISchema 同梯队：在建行/冻结之前拒绝，事务内零写入。
 // limits 为空（未配置）直接放行——存量模型零开销。

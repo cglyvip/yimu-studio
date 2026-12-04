@@ -220,6 +220,7 @@ export function ModelCenterPage() {
               render: (_, m) => {
                 const r = connResults[m.id];
                 if (!r) return '—';
+                if (r.ok && r.keyOnly) return <Tooltip title={r.message}><Typography.Text type="success">Key 有效</Typography.Text></Tooltip>;
                 if (r.ok) return <Typography.Text type="success">成功</Typography.Text>;
                 return (
                   <Tooltip title={r.message}>

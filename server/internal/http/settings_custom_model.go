@@ -55,6 +55,38 @@ func (p customModelProtocol) apply(m *models.ModelConfig) error {
 	return nil
 }
 
+func (h *modelSettingsHandler) validateFishAudioProtocol(m models.ModelConfig) error {
+	if !m.UsesFishAudioTTS() {
+		return nil
+	}
+	if m.Type != "audio" || m.BasePath != models.FishAudioTTSPath {
+		return scValidation("basePath", "Fish Audio 需要音频模型和 /v1/tts 请求路径")
+	}
+	if !models.IsFishAudioFreeModel(m.WireModelID()) {
+		return scValidation("upstreamModelId", "Fish Audio 免费协议仅支持 s3-pro-free 和 s2.1-pro-free")
+	}
+	if m.ConnectionID == "" {
+		return scValidation("connectionId", "请为 Fish Audio 绑定专用 API 连接，不使用全局上游")
+	}
+	if polling := strings.TrimSpace(string(m.PollingTemplate)); polling != "" && polling != "null" {
+		return scValidation("pollingTemplate", "Fish Audio 直接返回音频，不需要轮询模板")
+	}
+	store, ok := h.d.ModelUpstream.(apiConnectionStore)
+	if !ok {
+		return scValidation("connectionId", "当前版本不支持 API 连接")
+	}
+	conn, err := store.GetAPIConnection(m.ConnectionID)
+	if err != nil {
+		return err
+	}
+	for _, endpoint := range conn.Endpoints {
+		if _, err := models.FishAudioOrigin(endpoint.BaseURL); err != nil {
+			return scValidation("connectionId", err.Error())
+		}
+	}
+	return nil
+}
+
 func validCustomModelID(id string) bool {
 	return id != "" && len(id) <= 256 && !strings.ContainsAny(id, "{}") && strings.IndexFunc(id, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) == -1
 }

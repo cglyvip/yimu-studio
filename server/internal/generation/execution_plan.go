@@ -62,7 +62,7 @@ func (s *Service) prepareExecution(ctx context.Context, userID int64, modelID st
 	if err != nil {
 		return nil, err
 	}
-	if err := validateInputLimits(model.InputLimits(), inputs); err != nil {
+	if err := validateModelInputLimits(model, inputs); err != nil {
 		return nil, err
 	}
 
