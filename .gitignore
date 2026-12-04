@@ -38,3 +38,10 @@ server/internal/aicharacters/images/*.webp
 .ratchet/evidence/
 .claude/worktrees/
 .claude/settings.local.json
+
+# 会话/恢复过程导出的临时历史文本（含用户数据，不入库）
+.session-history.txt
+.summary-desktop.txt
+.agnes-protocol-history.txt
+.desktop-video-history.txt
+.recover-media-context.txt
