@@ -284,6 +284,27 @@ func TestBuildImageInputsGolden(t *testing.T) {
 	assertJSONEqual(t, want, got)
 }
 
+func TestBuildVideoInputsTracksDerivedSizeInternallyWithoutChangingJSON(t *testing.T) {
+	got := BuildVideoInputs("x", "", map[string]any{"resolution": "720P", "ratio": "16:9"}, nil, nil, nil)
+	derivedSize, ok := got["size"].(DerivedVideoSize)
+	if !ok || derivedSize != DerivedVideoSize("1280x720") {
+		t.Fatalf("derived video size source type mismatch: got=%T(%v) inputs=%+v", got["size"], got["size"], got)
+	}
+	if _, exists := got["__derivedVideoSizeResolution"]; exists {
+		t.Fatalf("internal source marker must not be exposed in JSON inputs: %+v", got)
+	}
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "__derivedVideoSizeResolution") {
+		t.Fatalf("internal source marker must not be serialized: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), `"size":"1280x720"`) {
+		t.Fatalf("内部来源类型序列化必须与旧像素字符串完全一致：%s", encoded)
+	}
+}
+
 func TestBuildVideoInputsGolden(t *testing.T) {
 	got := BuildVideoInputs("镜头推进", "备用文本",
 		map[string]any{"ratio": "16:9", "resolution": "720P", "duration": float64(8)},

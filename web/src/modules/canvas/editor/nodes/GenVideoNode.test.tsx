@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GenVideoNode } from './GenVideoNode';
 import { useCanvasStore } from '../store';
-import { listRuntimeModels, uploadAsset, type ModelConfig } from '@/shared/api';
+import { listRuntimeModels, pollCanvasTaskUntilDone, submitCanvasTask, uploadAsset, type ModelConfig } from '@/shared/api';
 import { loadSeedanceStatus } from '../batchQueries';
 
 vi.mock('@/shared/api', async (importOriginal) => {
@@ -356,9 +356,59 @@ describe('GenVideoNode 提交按钮禁用', () => {
   });
 });
 
-// 高级编辑入口只属于视频编辑类模型（显示条件字面匹配
-// selectedModelId.startsWith('doubao-seedance') && includes('edit')）——将来模型
-// 多了再收进 gen_control 配置，本次先按用户指定的字符串条件接线。
+describe('Agnes 视频模式选择与提交', () => {
+  const agnesModel: ModelConfig = {
+    ...videoModel, modelId: 'agnes-video-2.5-flash', name: 'Agnes Video',
+    videoCapabilities: {
+      protocol: 'agnes-video', sizes: ['720P'], ratios: ['21:9','16:9','4:3','1:1','3:4','9:16'],
+      modes: {
+        text: { imageMin: 0, imageMax: 0, videoMax: 0, audioMax: 0, totalMin: 0, totalMax: 0 },
+        keyframe: { imageMin: 1, imageMax: 2, videoMax: 0, audioMax: 0, totalMin: 1, totalMax: 2 },
+        reference: { imageMin: 0, imageMax: 5, videoMax: 0, audioMax: 3, totalMin: 1, totalMax: 12 },
+      },
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(listRuntimeModels).mockResolvedValue([agnesModel]);
+    vi.mocked(submitCanvasTask).mockResolvedValue({ taskId: 42, status: 'queued' });
+    // 仅本机 stub，不发任何生成或轮询请求。
+    vi.mocked(pollCanvasTaskUntilDone).mockImplementation(() => new Promise(() => {}));
+    useCanvasStore.setState({
+      nodes: [
+        { id: 'video-1', type: 'gen-video', x: 0, y: 0, width: 280, height: 180, status: 'idle', settings: { ratio: '16:9', duration: 5, size: '720P', videoPrompt: '测试提示词' } },
+        { id: 'image-1', type: 'input-image', x: 0, y: -200, width: 200, height: 120, content: 'https://cdn.example.test/frame.png' },
+      ],
+      connections: [{ id: 'c-image', from: 'image-1', to: 'video-1' }],
+      selectedIds: new Set(['video-1']), view: { x: 0, y: 0, zoom: 1 }, lightbox: null,
+    });
+  });
+
+  it('默认自动模式、提供三个显式模式，提交带选定 mode', async () => {
+    renderNode();
+    expect(await screen.findByRole('button', { name: '自动模式' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '自动模式' }));
+    await userEvent.click(screen.getByRole('button', { name: '首尾帧控制（1–2 张图片）' }));
+    await userEvent.click(screen.getByRole('button', { name: '生成' }));
+    await waitFor(() => expect(submitCanvasTask).toHaveBeenCalled());
+    expect(vi.mocked(submitCanvasTask).mock.calls[0][0].inputs.mode).toBe('keyframe');
+    expect(useCanvasStore.getState().nodes[0].settings?.videoMode).toBe('keyframe');
+  });
+
+  it('显式 text 带图片时禁止提交并说明原因', async () => {
+    renderNode();
+    await userEvent.click(await screen.findByRole('button', { name: '自动模式' }));
+    await userEvent.click(screen.getByRole('button', { name: '文生视频' }));
+    const button = screen.getByRole('button', { name: '生成' });
+    expect(button).toBeDisabled();
+    await userEvent.hover(button.parentElement!);
+    expect(await screen.findByText('Agnes text 模式不支持图片参考')).toBeInTheDocument();
+    expect(submitCanvasTask).not.toHaveBeenCalled();
+  });
+});
+
+// 高级编辑入口只属于视频编辑类模型，模式控件不会改变其它模型的现有交互。
 describe('GenVideoNode 高级编辑入口', () => {
   const editModel: ModelConfig = {
     ...videoModel,

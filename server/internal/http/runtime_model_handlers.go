@@ -34,7 +34,15 @@ func (h *RuntimeModelHandler) List(w nethttp.ResponseWriter, r *nethttp.Request)
 		list[i].AdminNote = ""
 		list[i].PriceNote = "" // 不下发价格说明
 	}
-	writeJSON(w, nethttp.StatusOK, map[string]any{"data": list})
+	type runtimeModel struct {
+		models.ModelConfig
+		VideoCapabilities *models.VideoCapabilities `json:"videoCapabilities,omitempty"`
+	}
+	data := make([]runtimeModel, len(list))
+	for i, m := range list {
+		data[i] = runtimeModel{ModelConfig: m, VideoCapabilities: m.AgnesVideoCapabilities()}
+	}
+	writeJSON(w, nethttp.StatusOK, map[string]any{"data": data})
 }
 
 // Estimate POST /api/v1/models/estimate → {credits:0}

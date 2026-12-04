@@ -2,7 +2,7 @@ import { Form, Input } from 'antd';
 import type { CustomModelProtocol, ModelType, ModelView, UISchema } from '../api';
 
 /** 视频上游没有统一的 OpenAI 兼容协议，内置几种确定能用的官方协议供选择。 */
-export type VideoProtocolPresetId = 'agnes-video-text' | 'agnes-video-reference';
+export type VideoProtocolPresetId = 'agnes-video-text' | 'agnes-video-keyframe' | 'agnes-video-reference';
 
 export type ModelProtocolChoice = 'openai' | 'custom' | VideoProtocolPresetId | number;
 
@@ -24,7 +24,7 @@ export interface ProtocolPreset {
 const AGNES_VIDEO_UI: UISchema = {
   duration: {
     label: '时长', default: 5,
-    options: [4, 5, 6, 8, 10, 12].map((value) => ({ label: `${value} 秒`, value })),
+    options: [4, 5, 6, 7, 8, 9, 10, 11, 12].map((value) => ({ label: `${value} 秒`, value })),
   },
   size: {
     label: '清晰度', default: '720P',
@@ -32,26 +32,31 @@ const AGNES_VIDEO_UI: UISchema = {
   },
   ratio: {
     label: '比例', default: '16:9',
-    options: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((value) => ({ label: value, value })),
+    options: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].map((value) => ({ label: value, value })),
   },
 };
 
-function agnesVideoProtocol(wireId: string, mode: 'text' | 'reference') {
+// 节点默认自动判定模式，三种入口共用同一模板，由服务端按已校验模式筛选媒体字段。
+function agnesVideoProtocol(wireId: string) {
   return {
     basePath: '/v1/videos',
     requestTemplate: {
       model: wireId,
-      mode,
+      mode: '{{mode}}',
       prompt: '{{prompt}}',
       seconds: { $if: 'duration', $then: '{{duration}}', $else: '5' },
       size: { $if: 'size', $then: '{{size}}', $else: '720P' },
       aspect_ratio: { $if: 'ratio', $then: '{{ratio}}', $else: '16:9' },
       n: 1,
-      ...(mode === 'reference' ? { images: '{{images}}' } : {}),
+      first_frame: '{{images[0]}}',
+      last_frame: '{{images[1]}}',
+      images: '{{images}}',
+      videos: '{{videos}}',
+      audios: '{{audios}}',
     } as Record<string, unknown>,
     pollingTemplate: {
       method: 'GET',
-      path: `/agnesapi?video_id={{task_id}}&model_name=${wireId}`,
+      path: `/agnesapi?video_id={{task_id}}&model_name=${encodeURIComponent(wireId)}`,
       taskIdField: 'video_id',
       statusField: 'status',
       completedValue: 'completed',
@@ -60,7 +65,14 @@ function agnesVideoProtocol(wireId: string, mode: 'text' | 'reference') {
       interval: 5,
       maxWait: 1800,
     } as Record<string, unknown>,
-    uiSchema: AGNES_VIDEO_UI,
+    uiSchema: {
+      ...AGNES_VIDEO_UI,
+      size: {
+        ...AGNES_VIDEO_UI.size,
+        options: (wireId === 'agnes-video-2.5-flash' ? ['720P'] : ['720P', '1080P', '1K', '2K'])
+          .map((value) => ({ label: value, value })),
+      },
+    },
   };
 }
 
@@ -68,12 +80,17 @@ export const VIDEO_PROTOCOL_PRESETS: ProtocolPreset[] = [
   {
     value: 'agnes-video-text',
     label: 'Agnes Video · 文生视频（官方异步接口）',
-    build: (wireId) => agnesVideoProtocol(wireId, 'text'),
+    build: (wireId) => agnesVideoProtocol(wireId),
+  },
+  {
+    value: 'agnes-video-keyframe',
+    label: 'Agnes Video · 首尾帧控制（keyframe 模式）',
+    build: (wireId) => agnesVideoProtocol(wireId),
   },
   {
     value: 'agnes-video-reference',
-    label: 'Agnes Video · 图片参考生成（reference 模式）',
-    build: (wireId) => agnesVideoProtocol(wireId, 'reference'),
+    label: 'Agnes Video · 多模态参考（reference 模式）',
+    build: (wireId) => agnesVideoProtocol(wireId),
   },
 ];
 

@@ -24,13 +24,19 @@ describe('新增自定义模型', () => {
     await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
     const input = onCreate.mock.calls[0][0];
     expect(input).toMatchObject({ type: 'video', upstreamModelId: 'agnes-video-2.5-flash', basePath: '/v1/videos' });
-    expect(input.requestTemplate).toMatchObject({ model: 'agnes-video-2.5-flash', mode: 'text' });
+    expect(input.requestTemplate).toMatchObject({ model: 'agnes-video-2.5-flash', mode: '{{mode}}', first_frame: '{{images[0]}}', videos: '{{videos}}' });
     expect(String(input.pollingTemplate.path)).toContain('model_name=agnes-video-2.5-flash');
+  });
+
+  it('视频类型下能选首尾帧 keyframe 模式', async () => {
+    renderDrawer();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '接口协议' }));
+    expect(await screen.findByText('Agnes Video · 首尾帧控制（keyframe 模式）')).toBeTruthy();
   });
 
   it('视频类型下也能选图片参考模式', async () => {
     renderDrawer();
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '接口协议' }));
-    expect(await screen.findByText('Agnes Video · 图片参考生成（reference 模式）')).toBeTruthy();
+    expect(await screen.findByText('Agnes Video · 多模态参考（reference 模式）')).toBeTruthy();
   });
 });

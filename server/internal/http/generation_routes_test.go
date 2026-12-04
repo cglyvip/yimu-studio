@@ -134,6 +134,9 @@ func TestModelsListHidesNotesAndEstimatesAreZero(t *testing.T) {
 		AdminNote: "内部备注", PriceNote: "100积分/张", RequestTemplate: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := repo.Create(models.ModelConfig{Type: "video", Name: "Agnes", ModelID: "agnes-local", UpstreamModelID: "agnes-video-2.5-flash", BasePath: "/v1/videos", Enabled: true, RequestTemplate: models.AgnesVideoRequestTemplate("agnes-video-2.5-flash")}); err != nil {
+		t.Fatal(err)
+	}
 	routes := GenerationRoutes{Models: NewRuntimeModelHandler(repo)}
 	rec := serve(t, routes, nethttp.MethodGet, "/api/v1/models", "")
 	if rec.Code != nethttp.StatusOK || !strings.Contains(rec.Body.String(), `"modelId":"m1"`) {
@@ -141,6 +144,9 @@ func TestModelsListHidesNotesAndEstimatesAreZero(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "内部备注") || strings.Contains(rec.Body.String(), "100积分") {
 		t.Fatalf("不得返回备注与价格说明: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"videoCapabilities":{"protocol":"agnes-video"`) {
+		t.Fatalf("Agnes runtime 模型需返回类型化能力表: %s", rec.Body.String())
 	}
 	if rec := serve(t, routes, nethttp.MethodPost, "/api/v1/models/estimate", `{"modelId":"m1","inputs":{}}`); !strings.Contains(rec.Body.String(), `"credits":0`) {
 		t.Fatalf("估价恒为 0: %s", rec.Body.String())

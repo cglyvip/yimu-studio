@@ -25,7 +25,7 @@ func (s *Service) SetMediaPublisher(p MediaPublisher) { s.publisher = p }
 
 // skipImagesFor：图片会以内容本身发给上游（data_uri / base64 / edits multipart）时不必上传。
 func skipImagesFor(m *models.ModelConfig) bool {
-	return m != nil && (m.ImageInputFormat != models.ImageInputFormatURL || m.ImageRequestMode == models.ImageRequestModeOpenAIImageEdits)
+	return m != nil && m.AgnesVideoCapabilities() == nil && (m.ImageInputFormat != models.ImageInputFormatURL || m.ImageRequestMode == models.ImageRequestModeOpenAIImageEdits)
 }
 
 // ErrLocalMediaUnreachable：插值后的上游请求里仍有本机媒体地址（未配置对象存储）。

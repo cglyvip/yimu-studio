@@ -38,6 +38,7 @@ import {
   uploadAsset,
   ModelConfig,
   ModelUISchema,
+  VideoCapabilities,
   UISchemaField,
 } from '@/shared/api';
 import { calculateResolution, nodeBoxFromDims } from '../utils/resolution';
@@ -134,6 +135,8 @@ export function GenVideoNode({ id }: { id: string }) {
   const selectedModelId =
     (node.settings?.modelId as string | undefined) ?? videoModels[0]?.modelId ?? '';
   const selectedModel = videoModels.find((m) => m.modelId === selectedModelId);
+  const agnesVideo = selectedModel?.videoCapabilities?.protocol === 'agnes-video';
+  const videoMode = String(node.settings?.videoMode ?? 'auto');
   const uiSchema: ModelUISchema = selectedModel?.uiSchema ?? {};
   // 高级编辑：视频编辑类模型专属（条件用户指定）。将来模型多了再收进 gen_control 配置。
   const isVideoEditModel = selectedModelId.startsWith('doubao-seedance') && selectedModelId.includes('edit');
@@ -206,11 +209,11 @@ export function GenVideoNode({ id }: { id: string }) {
 
   const schemaEntries = Object.entries(uiSchema).filter(([, v]) => v != null) as Array<[string, UISchemaField]>;
   const ratioField = uiSchema.ratio;
-  const resolutionField = uiSchema.resolution;
+  const resolutionField = uiSchema.resolution ?? uiSchema.size;
+  const resolutionSettingKey = uiSchema.size && !uiSchema.resolution ? 'size' : 'resolution';
   const nField = uiSchema.n;
-  // 除 ratio/resolution/n 之外的任何字段都在工具栏右侧渲染成一个普通的 pill
-  // （比如视频模型上的 duration）。
-  const otherSchemaEntries = schemaEntries.filter(([k]) => !['ratio', 'resolution', 'n'].includes(k));
+  // 比例和清晰度共用一个 pill，其余参数（例如时长）单独渲染，避免 size 重复出现。
+  const otherSchemaEntries = schemaEntries.filter(([k]) => !['ratio', resolutionSettingKey, 'n'].includes(k));
 
   const settingValue = (key: string, defaultValue?: string | number) => {
     const v = node.settings?.[key];
@@ -219,7 +222,7 @@ export function GenVideoNode({ id }: { id: string }) {
   };
 
   const ratioValue = String(settingValue('ratio', ratioField?.default ?? '16:9'));
-  const resolutionValue = String(settingValue('resolution', resolutionField?.default ?? ''));
+  const resolutionValue = String(settingValue(resolutionSettingKey, resolutionField?.default ?? ''));
   const nValue = settingValue('n', nField?.default ?? 1);
 
   // 用*真实输出尺寸*（而不只是 ratio 字符串）来驱动节点宽高比——无论
@@ -396,7 +399,9 @@ export function GenVideoNode({ id }: { id: string }) {
     video: connectedVideos.length,
     image: connectedImages.length,
     audio: connectedAudios.length,
-  });
+  }) ?? (agnesVideo ? agnesVideoInputError(videoMode, selectedModel.videoCapabilities!, {
+    image: connectedImages.length, video: connectedVideos.length, audio: connectedAudios.length,
+  }) : null);
   const schemaFingerprint = JSON.stringify(
     schemaEntries.map(([key, field]) => [key, field.default]),
   );
@@ -514,15 +519,19 @@ export function GenVideoNode({ id }: { id: string }) {
         projectId: projectId!,
         nodeId: id,
         modelId: selectedModelId,
-        inputs: buildVideoGenerationInputs({
-          // @[图片:<id>] → 「图片2」纯文本,下标与 images/videos/audios 数组顺序一致。
-          prompt: serializeMentionPrompt(prompt, mediaRefs),
-          fallbackPrompt,
-          dynamicInputs,
-          connectedImages,
-          connectedVideos,
-          connectedAudios,
-        }),
+        inputs: {
+          ...buildVideoGenerationInputs({
+            // @[图片:<id>] → 「图片2」纯文本，下标与 images/videos/audios 数组顺序一致。
+            prompt: serializeMentionPrompt(prompt, mediaRefs),
+            fallbackPrompt,
+            dynamicInputs,
+            connectedImages,
+            connectedVideos,
+            connectedAudios,
+            agnesVideo,
+          }),
+          ...(agnesVideo ? { mode: videoMode } : {}),
+        },
       });
       updateNode(id, { taskId: result.taskId });
       persistNodeById(id);
@@ -928,6 +937,29 @@ export function GenVideoNode({ id }: { id: string }) {
                 )}
               </div>
 
+              {agnesVideo && (
+                <div className="relative">
+                  <PillButton active={openPopover === 'videoMode'} onClick={() => setOpenPopover((p) => p === 'videoMode' ? null : 'videoMode')}>
+                    <span>{videoMode === 'auto' ? '自动模式' : videoMode === 'text' ? '文生视频' : videoMode === 'keyframe' ? '首尾帧' : '多模态参考'}</span>
+                  </PillButton>
+                  {openPopover === 'videoMode' && (
+                    <Popover onClose={() => setOpenPopover(null)}>
+                      {([
+                        ['auto', '自动（按参考素材选择）'],
+                        ['text', '文生视频'],
+                        ['keyframe', '首尾帧控制（1–2 张图片）'],
+                        ['reference', '多模态参考（图片/视频/音频）'],
+                      ] as const).map(([value, label]) => (
+                        <PopoverItem key={value} active={videoMode === value} onClick={() => {
+                          updateNodeSettings(id, { videoMode: value });
+                          persistNodeById(id);
+                          setOpenPopover(null);
+                        }}>{label}</PopoverItem>
+                      ))}
+                    </Popover>
+                  )}
+                </div>
+              )}
               {(ratioField || resolutionField) && (
                 <span className="w-px h-5 bg-border/60 shrink-0" aria-hidden />
               )}
@@ -957,7 +989,7 @@ export function GenVideoNode({ id }: { id: string }) {
                                     key={String(o.value)}
                                     type="button"
                                     onMouseDown={(e) => e.stopPropagation()}
-                                    onClick={(e) => { e.stopPropagation(); updateNodeSettings(id, { resolution: o.value }); persistNodeById(id); }}
+                                    onClick={(e) => { e.stopPropagation(); updateNodeSettings(id, { [resolutionSettingKey]: o.value }); persistNodeById(id); }}
                                     className={`px-3 py-2 rounded-[10px] text-[13px] font-medium border-none cursor-pointer transition-colors ${
                                       active ? 'bg-[#4d4d4d] text-foreground' : 'bg-transparent text-sidebar-foreground hover:bg-[#3d3d3d]'
                                     }`}
@@ -1350,6 +1382,27 @@ function RatioGrid({
       ))}
     </div>
   );
+}
+
+function agnesVideoInputError(mode: string, caps: VideoCapabilities, counts: { image: number; video: number; audio: number }): string | null {
+  const selected = mode === 'auto'
+    ? counts.video + counts.audio > 0 || counts.image > 2 ? 'reference' : counts.image > 0 ? 'keyframe' : 'text'
+    : mode;
+  const limits = caps.modes[selected];
+  if (!limits) return '请选择 Agnes 支持的视频模式';
+  const entries = [
+    ['image', counts.image, limits.imageMax, '图片'],
+    ['video', counts.video, limits.videoMax, '视频'],
+    ['audio', counts.audio, limits.audioMax, '音频'],
+  ] as const;
+  for (const [, count, max, label] of entries) {
+    if (count > max) return max === 0 ? `Agnes ${selected} 模式不支持${label}参考` : `Agnes ${selected} 模式最多支持 ${max} 个${label}参考，当前有 ${count} 个`;
+  }
+  const total = counts.image + counts.video + counts.audio;
+  if (counts.image < limits.imageMin) return 'Agnes keyframe 模式需要 1 或 2 张图片，按连线顺序作为首帧、尾帧';
+  if (total < limits.totalMin) return 'Agnes reference 模式至少需要一个参考素材';
+  if (total > limits.totalMax) return `Agnes ${selected} 模式参考素材总数不能超过 ${limits.totalMax} 个`;
+  return null;
 }
 
 function ModelIcon({ model }: { model: ModelConfig | undefined }) {

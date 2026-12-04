@@ -314,6 +314,10 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*SubmitResult,
 	// 提交边界按 uiSchema 归一化枚举参数的类型——写入方(前端/LLM 分镜提取/回填)对
 	// 枚举值类型把握不一，schema 才是真源（见 uischema_inputs.go 的 WHY）。
 	input.Inputs = normalizeInputsToUISchema(model.UISchema, input.Inputs)
+	input.Inputs, err = normalizeAgnesVideoInputs(model, input.Inputs)
+	if err != nil {
+		return nil, err
+	}
 
 	// 归一化后紧跟白名单校验：越界枚举值(如 Regenerate 注入 duration=1 薅按秒计费)
 	// 在此拒绝而非放行入队。
@@ -397,7 +401,7 @@ func (s *Service) Submit(ctx context.Context, input SubmitInput) (*SubmitResult,
 		}
 	}()
 
-	payload, err := upstream.InterpolateTemplate(model.RequestTemplate, normalizedInputs)
+	payload, err := interpolateGenerationPayload(model, normalizedInputs)
 	if err != nil {
 		return nil, fmt.Errorf("interpolate template: %w", err)
 	}

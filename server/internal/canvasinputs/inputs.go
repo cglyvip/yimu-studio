@@ -239,8 +239,15 @@ func BuildImageInputs(prompt, fallbackPrompt string, dynamic map[string]any, ima
 	return out
 }
 
+// DerivedVideoSize 是 CLI 的视频派生 size 来源类型。它序列化时仍是旧像素字符串，
+// 只用于 generation 精确识别旧 resolution-only 输入，不作为额外字段进入 JSON。
+type DerivedVideoSize string
+
 // BuildVideoInputs 组装视频生成的最终 inputs。
 func BuildVideoInputs(prompt, fallbackPrompt string, dynamic map[string]any, images, videos, audios []string) map[string]any {
+	if dynamic == nil {
+		dynamic = map[string]any{}
+	}
 	ratio := stringOr(dynamic["ratio"], "16:9")
 	resolution := stringOr(dynamic["resolution"], "720P")
 	res := CalculateResolution(ratio, resolution)
@@ -250,7 +257,11 @@ func BuildVideoInputs(prompt, fallbackPrompt string, dynamic map[string]any, ima
 		out[k] = v
 	}
 	out["prompt"] = composePrompt(prompt, fallbackPrompt)
-	out["size"] = res.Str
+	if _, exists := dynamic["size"]; !exists {
+		out["size"] = DerivedVideoSize(res.Str)
+	} else {
+		out["size"] = dynamic["size"]
+	}
 	out["width"] = res.W
 	out["height"] = res.H
 	out["images"] = nonNil(images)

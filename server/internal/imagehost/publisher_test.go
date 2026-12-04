@@ -102,6 +102,31 @@ func TestUploadRejectsInsecureImageURL(t *testing.T) {
 	}
 }
 
+func TestPublishRedactsAPIKeyEchoedInErrorMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name, response string
+	}{
+		{"error.message", `{"status_code":200,"success":{"code":0},"error":{"message":"invalid key ` + "mock-imagehost-key-not-real" + `"}}`},
+		{"success.message", `{"status_code":200,"success":{"code":0,"message":"invalid key ` + "mock-imagehost-key-not-real" + `"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const apiKey = "mock-imagehost-key-not-real"
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, tc.response) }))
+			defer server.Close()
+			settings := memSettings{}
+			if err := Save(settings, Config{Enabled: true, Endpoint: server.URL + "/api/1/upload", APIKey: apiKey}); err != nil {
+				t.Fatal(err)
+			}
+			publisher := NewPublisher(settings, memObjects{"a.png": []byte("\x89PNG\r\n\x1a\n")}, nil)
+			publisher.client = server.Client()
+			_, err := publisher.Publish(context.Background(), "a.png")
+			if err == nil || strings.Contains(err.Error(), apiKey) || !strings.Contains(err.Error(), "***") || !strings.Contains(err.Error(), "图床上传失败") {
+				t.Fatalf("图床错误须保留类别并脱敏 API Key，got %v", err)
+			}
+		})
+	}
+}
+
 func TestPublishRoutesImagesToCheveretoAndMediaToFallback(t *testing.T) {
 	var uploaded bool
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

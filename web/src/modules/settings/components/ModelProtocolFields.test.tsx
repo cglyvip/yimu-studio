@@ -12,9 +12,9 @@ const model = (over: Partial<ModelView> = {}): ModelView => ({
 });
 
 describe('视频协议预设', () => {
-  it('视频类型能选到两个 Agnes 协议', () => {
+  it('视频类型能选择 Agnes 三模式协议与文生视频兼容协议', () => {
     const values = protocolOptions('video', []).map((option) => option.value);
-    expect(values).toEqual(['agnes-video-text', 'agnes-video-reference']);
+    expect(values).toEqual(['agnes-video-text', 'agnes-video-keyframe', 'agnes-video-reference']);
     expect(VIDEO_PROTOCOL_PRESETS.map((preset) => preset.value)).toEqual(values);
   });
 
@@ -23,20 +23,39 @@ describe('视频协议预设', () => {
     expect(values).toEqual(['openai', 7]);
   });
 
-  it('文生视频模板带 model、秒数和轮询，且不塞图片字段', () => {
+  it('视频模板带动态模式、字符串秒数和轮询，由执行层筛选媒体字段', () => {
     const built = videoProtocolPreset('agnes-video-text')?.build('agnes-video-2.5-flash');
     expect(built?.basePath).toBe('/v1/videos');
-    expect(built?.requestTemplate).toMatchObject({ model: 'agnes-video-2.5-flash', mode: 'text', n: 1 });
-    expect(built?.requestTemplate).not.toHaveProperty('images');
+    expect(built?.requestTemplate).toMatchObject({
+      model: 'agnes-video-2.5-flash', mode: '{{mode}}', n: 1,
+      seconds: { $if: 'duration', $then: '{{duration}}', $else: '5' },
+    });
+    expect(built?.requestTemplate).toHaveProperty('images', '{{images}}');
     expect(built?.pollingTemplate).toMatchObject({ method: 'GET', taskIdField: 'video_id', statusField: 'status' });
     expect(String(built?.pollingTemplate?.path)).toBe('/agnesapi?video_id={{task_id}}&model_name=agnes-video-2.5-flash');
     expect(built?.uiSchema).toHaveProperty(['duration']);
   });
 
-  it('图片参考模板用 reference 模式并带上图片数组', () => {
-    const built = videoProtocolPreset('agnes-video-reference')?.build('agnes-video-2.5');
-    expect(built?.requestTemplate).toMatchObject({ model: 'agnes-video-2.5', mode: 'reference', images: '{{images}}' });
+  it('keyframe 模板提供首尾帧与媒体候选映射', () => {
+    const built = videoProtocolPreset('agnes-video-keyframe')?.build('agnes-video-2.5');
+    expect(built?.requestTemplate).toMatchObject({ model: 'agnes-video-2.5', mode: '{{mode}}', first_frame: '{{images[0]}}', last_frame: '{{images[1]}}' });
     expect(String(built?.pollingTemplate?.path)).toContain('model_name=agnes-video-2.5');
+  });
+
+  it('reference 模板同时提供图片、视频、音频候选映射', () => {
+    const built = videoProtocolPreset('agnes-video-reference')?.build('agnes-video-2.5');
+    expect(built?.requestTemplate).toMatchObject({ model: 'agnes-video-2.5', mode: '{{mode}}', images: '{{images}}', videos: '{{videos}}', audios: '{{audios}}' });
+    expect(String(built?.pollingTemplate?.path)).toContain('model_name=agnes-video-2.5');
+  });
+
+  it('轮询路径中的上游模型 ID 不得注入额外查询字段或片段', () => {
+    const wireId = 'vendor/model?source=test&model_name=other#fragment';
+    const built = videoProtocolPreset('agnes-video-reference')?.build(wireId);
+    const query = new URL(String(built?.pollingTemplate?.path).replace('{{task_id}}', 'local-task'), 'https://mock.example');
+    expect(query.searchParams.get('model_name')).toBe(wireId);
+    expect(query.searchParams.getAll('model_name')).toHaveLength(1);
+    expect(query.hash).toBe('');
+    expect(built?.requestTemplate?.model).toBe(wireId);
   });
 
   it('非预设值返回 undefined', () => {

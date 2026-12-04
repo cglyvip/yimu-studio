@@ -406,6 +406,13 @@ export interface ModelGenControl {
   inputLimits?: ModelInputLimits;
 }
 
+export interface VideoCapabilities {
+  protocol: 'agnes-video';
+  sizes: string[];
+  ratios: string[];
+  modes: Record<string, { imageMin: number; imageMax: number; videoMax: number; audioMax: number; totalMin: number; totalMax: number }>;
+}
+
 export interface ModelConfig {
   id: number;
   type: 'text' | 'image' | 'video' | 'audio';
@@ -421,6 +428,7 @@ export interface ModelConfig {
   uiSchema?: ModelUISchema | null;
   // /models 直出 gen_control 全量 JSON；前端只关心 inputLimits，其余键不建型。
   genControl?: ModelGenControl | null;
+  videoCapabilities?: VideoCapabilities;
 }
 
 export async function listRuntimeModels(): Promise<ModelConfig[]> {

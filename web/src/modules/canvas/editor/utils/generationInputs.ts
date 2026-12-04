@@ -106,6 +106,7 @@ export function buildVideoGenerationInputs({
   connectedImages,
   connectedVideos,
   connectedAudios,
+  agnesVideo = false,
 }: {
   prompt: string;
   fallbackPrompt: string;
@@ -113,17 +114,18 @@ export function buildVideoGenerationInputs({
   connectedImages: string[];
   connectedVideos: string[];
   connectedAudios: string[];
+  agnesVideo?: boolean;
 }): Record<string, unknown> {
   const ratio = (dynamicInputs.ratio as string | undefined) ?? '16:9';
   const resolution = (dynamicInputs.resolution as string | undefined) ?? '720P';
   const { str: size, w: width, h: height } = calculateResolution(ratio, resolution);
+  const selectedSize = dynamicInputs.size ?? dynamicInputs.resolution ?? '720P';
 
   return {
     prompt: composePrompt(prompt, fallbackPrompt),
     ...dynamicInputs,
-    size,
-    width,
-    height,
+    ...(agnesVideo ? { size: selectedSize } : dynamicInputs.size === undefined ? { size } : {}),
+    ...(!agnesVideo ? { width, height } : {}),
     images: connectedImages,
     videos: connectedVideos,
     audios: connectedAudios,

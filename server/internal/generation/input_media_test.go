@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/canvasinputs"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 )
 
@@ -70,6 +71,21 @@ func planService(m *models.ModelConfig, settings planSettings, key string) *Serv
 }
 
 func okSettings() planSettings { return planSettings{"base_domain": "https://api.example.com"} }
+
+func TestPrepareExecutionRevalidatesCurrentUISchema(t *testing.T) {
+	model := &models.ModelConfig{
+		ModelID: "legacy-video", Type: "video", Enabled: true,
+		ImageInputFormat: models.ImageInputFormatURL,
+		UISchema:         json.RawMessage(`{"resolution":{"options":[{"value":"720P"}]}}`),
+		RequestTemplate:  json.RawMessage(`{"size":"{{size}}"}`),
+	}
+	svc := planService(model, okSettings(), "mock-key")
+	_, err := svc.prepareExecution(context.Background(), 1, model.ModelID,
+		map[string]any{"resolution": "1080P", "size": canvasinputs.DerivedVideoSize("1920x1088")}, "", "", nil)
+	if err == nil || !strings.Contains(err.Error(), "不在允许范围内") {
+		t.Fatalf("worker 重建任务必须按当前 uiSchema 拒绝过期选项，got %v", err)
+	}
+}
 
 func TestPrepareExecutionDataURIReadsLocalFile(t *testing.T) {
 	svc := planService(&models.ModelConfig{ModelID: "m", Enabled: true, ImageInputFormat: models.ImageInputFormatDataURI,

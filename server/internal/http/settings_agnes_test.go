@@ -1,11 +1,40 @@
 package http
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 )
+
+func TestAgnesVideoPresetProtocolDefaults(t *testing.T) {
+	for _, spec := range agnesModelSpecs() {
+		if spec.ModelID != agnesVideoModelID {
+			continue
+		}
+		model := models.ModelConfig{Type: spec.Spec.Type, BasePath: spec.Spec.BasePath,
+			ImageInputFormat: spec.Spec.ImageInputFmt, RequestTemplate: []byte(spec.Spec.Request)}
+		if model.ImageInputFormat != models.ImageInputFormatURL || model.AgnesVideoCapabilities() == nil {
+			t.Fatal("国内/国际共用的视频 spec 必须为已支持的 Agnes URL 协议")
+		}
+		var schema map[string]struct {
+			Options []struct {
+				Label string `json:"label"`
+				Value any    `json:"value"`
+			} `json:"options"`
+		}
+		if err := json.Unmarshal([]byte(spec.Spec.UISchema), &schema); err != nil {
+			t.Fatal(err)
+		}
+		if schema["duration"].Options[0].Label != "4 秒" || schema["duration"].Options[8].Label != "12 秒" {
+			t.Fatalf("时长应为 4–12 秒、不补前导零：%s", spec.Spec.UISchema)
+		}
+		if len(schema["size"].Options) != 1 || schema["size"].Options[0].Value != "720P" {
+			t.Fatal("Flash 预设仅允许 720P")
+		}
+	}
+}
 
 func TestAgnesPresetCreatesFreeModelsOnce(t *testing.T) {
 	e := newSCEnv(t)
@@ -49,6 +78,9 @@ func TestAgnesPresetCreatesFreeModelsOnce(t *testing.T) {
 	if video := bound["agnes-video-2.5-flash"]; len(video.PollingTemplate) == 0 ||
 		!strings.Contains(string(video.PollingTemplate), "agnesapi") {
 		t.Fatalf("视频模型缺少轮询模板: %s", video.PollingTemplate)
+	}
+	if video := bound[agnesVideoModelID]; video.ImageInputFormat != models.ImageInputFormatURL {
+		t.Fatalf("Agnes 视频公共图床必须保留 URL 图片格式，got %q", video.ImageInputFormat)
 	}
 	// 第二次写入同一地区只追加 Key，不重复建模型。
 	code, body = e.do("POST", "/connections/agnes", map[string]any{

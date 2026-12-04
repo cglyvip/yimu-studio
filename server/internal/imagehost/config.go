@@ -120,12 +120,16 @@ type Publisher struct {
 	client   *http.Client
 }
 
-func NewPublisher(s SettingsStore, objects ObjectReader, fallback Fallback) *Publisher {
-	return &Publisher{settings: s, objects: objects, fallback: fallback, client: &http.Client{
+func NewPublisher(s SettingsStore, objects ObjectReader, fallback Fallback, clients ...*http.Client) *Publisher {
+	client := &http.Client{
 		Timeout: 2 * time.Minute,
 		// 上传接口不允许跳转：跨主机跳转会把 X-API-Key 和表单里的 Key 一起发给别的站点。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+	if len(clients) > 0 && clients[0] != nil {
+		client.Transport = clients[0].Transport
+	}
+	return &Publisher{settings: s, objects: objects, fallback: fallback, client: client}
 }
 
 func (p *Publisher) Configured() bool {
@@ -164,7 +168,11 @@ func (p *Publisher) Publish(ctx context.Context, mediaKey string) (string, error
 			if err != nil {
 				return "", err
 			}
-			return p.upload(ctx, c, path.Base(mediaKey), body)
+			url, err := p.upload(ctx, c, path.Base(mediaKey), body)
+				if err != nil {
+					return "", errors.New(redact(err.Error(), c.APIKey))
+				}
+				return url, nil
 		}
 	}
 	if p.fallback != nil && p.fallback.Configured() {

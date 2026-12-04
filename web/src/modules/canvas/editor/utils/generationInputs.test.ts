@@ -84,6 +84,23 @@ describe('buildImageGenerationInputs', () => {
 });
 
 describe('buildVideoGenerationInputs', () => {
+  it.each(['720P', '1080P', '2K'])('保留显式 size=%s，不被 resolution 派生覆盖', (size) => {
+    expect(buildVideoGenerationInputs({
+      prompt: '镜头推进', fallbackPrompt: '', dynamicInputs: { size, resolution: '480P' },
+      connectedImages: [], connectedVideos: [], connectedAudios: [],
+    }).size).toBe(size);
+  });
+
+  it('Agnes inputs preserve size and omit derived width/height', () => {
+    const inputs = buildVideoGenerationInputs({
+      prompt: '提示', fallbackPrompt: '', dynamicInputs: { size: '720P', ratio: '16:9' },
+      connectedImages: [], connectedVideos: [], connectedAudios: [], agnesVideo: true,
+    });
+    expect(inputs.size).toBe('720P');
+    expect(inputs).not.toHaveProperty('width');
+    expect(inputs).not.toHaveProperty('height');
+  });
+
   it('matches the video submit inputs including connected media arrays', () => {
     expect(
       buildVideoGenerationInputs({

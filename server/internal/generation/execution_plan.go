@@ -7,9 +7,9 @@ import (
 	"strings"
 
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/assets"
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/canvasinputs"
 
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
-	"github.com/qq788538-dotcom/tvmao-drama/server/internal/upstream"
 )
 
 // executionPlan 是"调一次上游"所需的全部材料。
@@ -56,6 +56,22 @@ func (s *Service) prepareExecution(ctx context.Context, userID int64, modelID st
 	// 提交边界按 uiSchema 归一化枚举参数的类型——写入方(前端/LLM 分镜提取/回填)对
 	// 枚举值类型把握不一，schema 才是真源。
 	inputs = normalizeInputsToUISchema(model.UISchema, inputs)
+	if err := validateInputsAgainstUISchema(model.UISchema, inputs); err != nil {
+		return nil, fmt.Errorf("输入校验失败: %w", err)
+	}
+	inputs, err = normalizeAgnesVideoInputs(model, inputs)
+	if err != nil {
+		return nil, err
+	}
+	// DerivedVideoSize 是进程内来源类型；仅 Agnes 校验后会归一化为官方档位。
+	// 其它模板沿用既有普通字符串语义，不把来源类型传入插值器。
+	if size, ok := inputs["size"].(canvasinputs.DerivedVideoSize); ok {
+		inputs = cloneInputs(inputs)
+		inputs["size"] = string(size)
+	}
+	if err := validateInputLimits(model.InputLimits(), inputs); err != nil {
+		return nil, err
+	}
 
 	// doubao-seedance* 要求已通过合规校验的图以 asset://<id> 引用。这一步放在重建里
 	// 而不是只在提交时做，是因为校验状态可能在排队期间才刚变成 active。
@@ -79,7 +95,7 @@ func (s *Service) prepareExecution(ctx context.Context, userID int64, modelID st
 		return nil, fmt.Errorf("prepare image inputs: %w", err)
 	}
 
-	payload, err := upstream.InterpolateTemplate(model.RequestTemplate, normalizedInputs)
+	payload, err := interpolateGenerationPayload(model, normalizedInputs)
 	if err != nil {
 		removePreparedFiles(preparedImages)
 		return nil, fmt.Errorf("interpolate template: %w", err)

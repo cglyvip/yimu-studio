@@ -43,6 +43,10 @@ func (s *Service) SubmitTx(ctx context.Context, tx *sql.Tx, input SubmitInput) (
 
 	// 与 Submit 相同的输入归一化链（全部纯计算/DB 查询，见 Submit 中各步 WHY）。
 	input.Inputs = normalizeInputsToUISchema(model.UISchema, input.Inputs)
+	input.Inputs, err = normalizeAgnesVideoInputs(model, input.Inputs)
+	if err != nil {
+		return nil, err
+	}
 
 	// 归一化后紧跟白名单校验：越界枚举值在冻结前拒绝，不建行、不冻结。
 	if err := validateInputsAgainstUISchema(model.UISchema, input.Inputs); err != nil {
