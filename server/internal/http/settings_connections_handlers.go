@@ -89,6 +89,9 @@ func registerConnectionRoutes(r chi.Router, h *modelSettingsHandler) {
 	c := connectionSettingsHandler{store: store}
 	r.Get("/connections", c.list)
 	r.Post("/connections", c.create)
+	// Agnes 免费预设走一次性写入（地区 + Key 集合），与通用连接的增删改语义不同。
+	// chi 里静态段 /connections/agnes 优先于 /connections/{id}，不会被子路由吞掉。
+	r.Post("/connections/agnes", h.agnes)
 	r.Put("/connections/{id}", c.update)
 	r.Delete("/connections/{id}", c.delete)
 	r.Get("/connections/{id}/models", c.catalog)

@@ -377,13 +377,24 @@ describe('ModelCenterPage API 连接', () => {
     fireEvent.click(await screen.findByText(value, { selector: '.ant-select-item-option-content' }));
   }
 
-  it('所有连接使用同一编辑与目录入口，不再出现专用供应商操作和免费试用锁', async () => {
+  it('Agnes 预设连接有专用入口和免费试用状态，不走通用目录导入', async () => {
     mocks.connections = [{ ...connection, preset: 'agnes-cn', freeTrialConfirmed: false }];
+    renderPage();
+    await screen.findByText(connection.name);
+    // Agnes 免费预设：有统一入口，且未确认时明确提示；不走通用「从目录导入」。
+    expect(screen.getByRole('button', { name: '配置 Agnes' })).toBeTruthy();
+    expect(screen.getByText('待确认免费试用')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '从目录导入' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '编辑 Agnes' }));
+    expect(await screen.findByText('Agnes 地区')).toBeTruthy();
+  });
+
+  it('普通连接使用通用编辑与目录入口', async () => {
+    mocks.connections = [connection];
     mocks.catalog.mockResolvedValue(['vendor/open-model']);
     renderPage();
     await screen.findByText(connection.name);
-    expect(screen.queryByRole('button', { name: '配置 Agnes' })).toBeNull();
-    expect(screen.queryByText('待确认免费试用')).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑 Agnes' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '编辑连接' }));
     expect(await screen.findByDisplayValue(connection.name)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /close/i }));

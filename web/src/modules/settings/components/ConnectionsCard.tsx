@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Alert, App as AntApp, Button, Card, Drawer, Form, Input, Popconfirm, Space, Table, Typography } from 'antd';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { connectionEndpoints, createConnection, deleteConnection, errorText, SettingsApiError, updateConnection, type ConnectionView } from '../api';
+import { Alert, App as AntApp, Button, Card, Drawer, Form, Input, Popconfirm, Space, Table, Tag, Typography } from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { connectionEndpoints, createConnection, deleteConnection, errorText, getGeneral, SettingsApiError, updateConnection, type AgnesRegion, type ConnectionView } from '../api';
 import { invalidateAfterSettingsChange } from '../invalidate';
+import { AgnesConnectionDrawer } from './AgnesConnectionDrawer';
 import { CATALOG_DEFAULT, connectionInput, ConnectionEndpointsFields, type ConnectionForm } from './ConnectionEndpointsFields';
 
 export const CONNECTIONS_QUERY_KEY = ['settings-connections'] as const;
@@ -21,9 +22,12 @@ export function ConnectionsCard({ connections, loading, error, onRetry, onImport
   const qc = useQueryClient();
   const [form] = Form.useForm<ConnectionForm>();
   const [editing, setEditing] = useState<ConnectionView | 'new' | null>(null);
+  const [agnes, setAgnes] = useState<AgnesRegion | null>(null);
   const [saving, setSaving] = useState(false);
   const current = editing === 'new' ? null : editing;
   const existing = current ? connectionEndpoints(current) : [];
+  // 价格页地址由服务端下发（agnesPricingUrls），前端不写死公网链接。
+  const general = useQuery({ queryKey: ['settings-general'], queryFn: getGeneral });
 
   const openEditor = (connection: ConnectionView | 'new') => {
     form.resetFields();
@@ -79,7 +83,10 @@ export function ConnectionsCard({ connections, loading, error, onRetry, onImport
   });
 
   return (
-    <Card title="API 连接" extra={<Button onClick={() => openEditor('new')}>添加 API 连接</Button>}>
+    <Card title="API 连接" extra={<Space wrap>
+      <Button onClick={() => setAgnes('cn')}>配置 Agnes</Button>
+      <Button onClick={() => openEditor('new')}>添加 API 连接</Button>
+    </Space>}>
       <Typography.Paragraph type="secondary">每个连接可保存多个上游地址，每个地址可保存多把 Key。支持模型目录的连接可直接导入。</Typography.Paragraph>
       {error && <Alert type="error" showIcon message="读取 API 连接失败" description={errorText(error)}
         action={<Button size="small" onClick={onRetry}>重试</Button>} style={{ marginBottom: 12 }} />}
@@ -90,16 +97,21 @@ export function ConnectionsCard({ connections, loading, error, onRetry, onImport
             title: '连接',
             render: (_, item) => <Space direction="vertical" size={2}>
               <Typography.Text strong>{item.name}</Typography.Text>
+              {item.preset && <Tag color={item.freeTrialConfirmed ? 'success' : 'warning'}>
+                {item.freeTrialConfirmed ? '已确认免费试用' : '待确认免费试用'}
+              </Tag>}
               {connectionEndpoints(item).map((endpoint) => <Typography.Text key={endpoint.baseURL} type="secondary" style={{ overflowWrap: 'anywhere' }}>
-                {endpoint.baseURL} · 目录 {endpoint.catalogPath} · {endpoint.apiKeysMasked.length} 个 Key
+                {endpoint.baseURL}{!item.preset && ` · 目录 ${endpoint.catalogPath}`} · {endpoint.apiKeysMasked.length} 个 Key
               </Typography.Text>)}
             </Space>,
           },
           {
             title: '操作', width: 244,
             render: (_, item) => <Space wrap>
-              <Button size="small" onClick={() => onImport(item.id)}>从目录导入</Button>
-              <Button size="small" onClick={() => openEditor(item)}>编辑连接</Button>
+              {!item.preset && <Button size="small" onClick={() => onImport(item.id)}>从目录导入</Button>}
+              <Button size="small" onClick={() => item.preset ? setAgnes(item.preset === 'agnes-cn' ? 'cn' : 'international') : openEditor(item)}>
+                {item.preset ? '编辑 Agnes' : '编辑连接'}
+              </Button>
               <Popconfirm title="删除此 API 连接？" okText="删除" cancelText="取消" onConfirm={() => remove.mutate(item.id)}>
                 <Button size="small" danger loading={remove.isPending && remove.variables === item.id} disabled={remove.isPending}>删除连接</Button>
               </Popconfirm>
@@ -116,6 +128,8 @@ export function ConnectionsCard({ connections, loading, error, onRetry, onImport
           <ConnectionEndpointsFields existing={existing} />
         </Form>
       </Drawer>
+      {agnes && <AgnesConnectionDrawer initialRegion={agnes} connections={connections} pricingUrls={general.data?.agnesPricingUrls}
+        onClose={() => setAgnes(null)} onSaved={(saved) => refresh(saved.id, saved)} />}
     </Card>
   );
 }
