@@ -9,20 +9,24 @@ import (
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 )
 
-// Agnes 免费档的三个模型。国内站与国际站的 Key 不通用，因此同一组模型的三个行会分别绑定
-// 到各自的预设连接；这里只放与地区无关的模型定义。
+// Agnes 免费档模型：1 个文本 + 3 个图像（2.0/2.1/2.5）+ 1 个视频。国内站与国际站的
+// Key 不通用，因此同一组模型的行会分别绑定到各自的预设连接；这里只放与地区无关的定义。
 const (
 	agnesTextModelID  = "agnes-3.0-flash"
-	agnesImageModelID = models.AgnesImageWireModelID
 	agnesVideoModelID = "agnes-video-2.5-flash"
+	agnesImage25      = models.AgnesImageWireModelID
+	agnesImage21      = models.AgnesImage21WireModelID
+	agnesImage20      = models.AgnesImage20WireModelID
 )
 
 // agnesModelIDs 允许绑定 Agnes 预设连接的模型。其它模型绑预设连接会被拒绝：预设连接的
 // Key 属于免费试用账户，让任意模型复用会绕过免费条件。
 var agnesModelIDs = map[string]bool{
 	agnesTextModelID:  true,
-	agnesImageModelID: true,
 	agnesVideoModelID: true,
+	agnesImage25:      true,
+	agnesImage21:      true,
+	agnesImage20:      true,
 }
 
 type agnesModelSpec struct {
@@ -73,11 +77,27 @@ func agnesModelSpecs() []struct {
 			},
 		},
 		{
-			ModelID: agnesImageModelID,
+			ModelID: agnesImage25,
 			Spec: agnesModelSpec{
 				Type: "image", Name: "Agnes Image 2.5 Flash", BasePath: models.AgnesImageBasePath,
 				Request:  models.AgnesImageRequest,
-				UISchema: string(models.NormalizeAgnesImageUISchema("image", agnesImageModelID, nil)),
+				UISchema: string(models.NormalizeAgnesImageUISchema("image", agnesImage25, nil)),
+			},
+		},
+		{
+			ModelID: agnesImage21,
+			Spec: agnesModelSpec{
+				Type: "image", Name: "Agnes Image 2.1 Flash", BasePath: models.AgnesImageBasePath,
+				Request:  models.AgnesImageRequestFor(agnesImage21),
+				UISchema: string(models.NormalizeAgnesImageUISchema("image", agnesImage21, nil)),
+			},
+		},
+		{
+			ModelID: agnesImage20,
+			Spec: agnesModelSpec{
+				Type: "image", Name: "Agnes Image 2.0 Flash", BasePath: models.AgnesImageBasePath,
+				Request:  models.AgnesImageRequestFor(agnesImage20),
+				UISchema: string(models.NormalizeAgnesImageUISchema("image", agnesImage20, nil)),
 			},
 		},
 		{
@@ -85,8 +105,8 @@ func agnesModelSpecs() []struct {
 			Spec: agnesModelSpec{
 				Type: "video", Name: "Agnes Video 2.5 Flash", BasePath: "/v1/videos",
 				ImageInputFmt: models.ImageInputFormatURL,
-				Request:  string(models.AgnesVideoRequestTemplate("agnes-video-2.5-flash")),
-				Polling:  `{"method":"GET","path":"/agnesapi?video_id={{task_id}}&model_name=agnes-video-2.5-flash",` +
+				Request:       string(models.AgnesVideoRequestTemplate("agnes-video-2.5-flash")),
+				Polling: `{"method":"GET","path":"/agnesapi?video_id={{task_id}}&model_name=agnes-video-2.5-flash",` +
 					`"taskIdField":"video_id","statusField":"status","completedValue":"completed",` +
 					`"failedValue":"failed","urlField":"url","interval":5,"maxWait":600}`,
 				UISchema: agnesVideoUISchema(true),

@@ -308,7 +308,10 @@ func BuildVideoInputs(prompt, fallbackPrompt string, dynamic map[string]any, ima
 	}
 	out["prompt"] = composePrompt(prompt, fallbackPrompt)
 	if _, exists := dynamic["size"]; !exists {
-		out["size"] = DerivedVideoSize(res.Str)
+		// 默认派生 size 是普通字符串：调用方（含测试）对 size 做普通 string 比较，
+		// 命名类型会让 != "1280x720" 静默失败。派生来源标记只在 Agnes 适配需要时
+		// 由 generation 通过 resolution 字段回溯，不在这里夹带类型信息。
+		out["size"] = res.Str
 	} else {
 		out["size"] = dynamic["size"]
 	}

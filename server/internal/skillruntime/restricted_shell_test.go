@@ -18,14 +18,22 @@ import (
 )
 
 // testPython 单元测试用本机 python3；内置 Python 的真实运行在 bundled_python_test.go。
+// Windows 商店的 python3 是 0 字节的重定向 stub（os.Stat 判非 regular file），
+// 候选要能通过 NewRestrictedShell 的文件校验才返回。
 func testPython(t *testing.T) string {
 	t.Helper()
 	for _, name := range []string{"python3", "python"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
+		p, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if abs, absErr := filepath.Abs(p); absErr == nil {
+			if info, statErr := os.Stat(abs); statErr == nil && info.Mode().IsRegular() {
+				return p
+			}
 		}
 	}
-	t.Skip("本机没有 python3")
+	t.Skip("本机没有可用的 python3/python")
 	return ""
 }
 

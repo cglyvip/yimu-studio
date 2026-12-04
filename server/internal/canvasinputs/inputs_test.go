@@ -284,11 +284,13 @@ func TestBuildImageInputsGolden(t *testing.T) {
 	assertJSONEqual(t, want, got)
 }
 
+// 默认派生 size 回归普通 string：调用方对 size 做普通比较，命名类型会让比较静默失败。
+// JSON 序列化本来就与像素字符串一致，这里同时锁住不产生额外标记字段。
 func TestBuildVideoInputsTracksDerivedSizeInternallyWithoutChangingJSON(t *testing.T) {
 	got := BuildVideoInputs("x", "", map[string]any{"resolution": "720P", "ratio": "16:9"}, nil, nil, nil)
-	derivedSize, ok := got["size"].(DerivedVideoSize)
-	if !ok || derivedSize != DerivedVideoSize("1280x720") {
-		t.Fatalf("derived video size source type mismatch: got=%T(%v) inputs=%+v", got["size"], got["size"], got)
+	size, ok := got["size"].(string)
+	if !ok || size != "1280x720" {
+		t.Fatalf("derived video size must be plain string: got=%T(%v) inputs=%+v", got["size"], got["size"], got)
 	}
 	if _, exists := got["__derivedVideoSizeResolution"]; exists {
 		t.Fatalf("internal source marker must not be exposed in JSON inputs: %+v", got)

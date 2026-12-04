@@ -14,7 +14,7 @@ import (
 func TestAgnesImageSchemaAdvertisesOfficialSizeAndRatioMatrix(t *testing.T) {
 	var imageSpec *agnesModelSpec
 	for _, item := range agnesModelSpecs() {
-		if item.ModelID == agnesImageModelID {
+		if item.ModelID == agnesImage25 {
 			imageSpec = &item.Spec
 			break
 		}
@@ -95,7 +95,7 @@ func TestAgnesImageSchemaAdvertisesOfficialSizeAndRatioMatrix(t *testing.T) {
 func TestAgnesImageRequestPreservesNativeSizeAndRatio(t *testing.T) {
 	var imageSpec *agnesModelSpec
 	for _, item := range agnesModelSpecs() {
-		if item.ModelID == agnesImageModelID {
+		if item.ModelID == agnesImage25 {
 			imageSpec = &item.Spec
 			break
 		}
@@ -113,7 +113,7 @@ func TestAgnesImageRequestPreservesNativeSizeAndRatio(t *testing.T) {
 	if err := json.Unmarshal(body, &request); err != nil {
 		t.Fatalf("渲染结果不是有效JSON: %v", err)
 	}
-	if request["model"] != agnesImageModelID || request["size"] != "4K" || request["ratio"] != "21:9" {
+	if request["model"] != agnesImage25 || request["size"] != "4K" || request["ratio"] != "21:9" {
 		t.Fatalf("上游请求没有保留模型/原生尺寸档位/比例: %s", body)
 	}
 	extra, ok := request["extra_body"].(map[string]any)
@@ -125,13 +125,13 @@ func TestAgnesImageRequestPreservesNativeSizeAndRatio(t *testing.T) {
 func TestAgnesImageCustomModelUsesNativeDefaults(t *testing.T) {
 	e := newSCEnv(t)
 	code, body := e.do("POST", "/models", map[string]any{
-		"type": "image", "name": "Agnes Image", "upstreamModelId": agnesImageModelID,
+		"type": "image", "name": "Agnes Image", "upstreamModelId": agnesImage25,
 	})
 	if code != 201 {
 		t.Fatalf("创建自定义模型: %d %s", code, body)
 	}
 	got := decodeTo[settingsModelView](t, body)
-	wantSchema := models.NormalizeAgnesImageUISchema("image", agnesImageModelID, nil)
+	wantSchema := models.NormalizeAgnesImageUISchema("image", agnesImage25, nil)
 	if got.BasePath != "/v1/images/generations" || string(got.UISchema) != string(wantSchema) {
 		t.Fatalf("创建返回值应包含原生尺寸 schema: %s", body)
 	}
@@ -151,7 +151,7 @@ func TestAgnesImageCustomModelUsesNativeDefaults(t *testing.T) {
 		if err := json.Unmarshal(payload, &request); err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]any{"model": agnesImageModelID, "prompt": "fixture", "size": tc.size, "ratio": tc.ratio,
+		want := map[string]any{"model": agnesImage25, "prompt": "fixture", "size": tc.size, "ratio": tc.ratio,
 			"extra_body": map[string]any{"response_format": "url"}}
 		if !reflect.DeepEqual(request, want) {
 			t.Fatalf("默认模板应使用原生档位，而不是像素元数据: got %s want %+v", payload, want)
@@ -162,8 +162,8 @@ func TestAgnesImageCustomModelUsesNativeDefaults(t *testing.T) {
 func TestAgnesImageCustomModelPreservesExplicitProtocol(t *testing.T) {
 	e := newSCEnv(t)
 	code, body := e.do("POST", "/models", map[string]any{
-		"type": "image", "name": "Agnes Custom", "upstreamModelId": agnesImageModelID,
-		"basePath": "/custom/images", "requestTemplate": map[string]any{"model": agnesImageModelID, "custom_prompt": "{{prompt}}"},
+		"type": "image", "name": "Agnes Custom", "upstreamModelId": agnesImage25,
+		"basePath": "/custom/images", "requestTemplate": map[string]any{"model": agnesImage25, "custom_prompt": "{{prompt}}"},
 	})
 	if code != 201 {
 		t.Fatalf("创建自定义模型: %d %s", code, body)

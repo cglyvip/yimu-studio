@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/qq788538-dotcom/tvmao-drama/server/internal/canvasinputs"
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 )
 
@@ -81,7 +80,7 @@ func TestPrepareExecutionRevalidatesCurrentUISchema(t *testing.T) {
 	}
 	svc := planService(model, okSettings(), "mock-key")
 	_, err := svc.prepareExecution(context.Background(), 1, model.ModelID,
-		map[string]any{"resolution": "1080P", "size": canvasinputs.DerivedVideoSize("1920x1088")}, "", "", nil)
+		map[string]any{"resolution": "1080P", "size": "1080x1920"}, "", "", nil)
 	if err == nil || !strings.Contains(err.Error(), "不在允许范围内") {
 		t.Fatalf("worker 重建任务必须按当前 uiSchema 拒绝过期选项，got %v", err)
 	}

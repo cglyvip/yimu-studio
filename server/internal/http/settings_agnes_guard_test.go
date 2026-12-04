@@ -84,7 +84,7 @@ func TestAgnesGuardCreateRejectsImageEditsTemplate(t *testing.T) {
 	}
 	code, body := e.do("POST", "/models", map[string]any{
 		"templateId": template.ID, "name": "不应创建", "modelId": "guard-image-clone",
-		"upstreamModelId": agnesImageModelID, "connectionId": c.ID,
+		"upstreamModelId": agnesImage25, "connectionId": c.ID,
 	})
 	if code != 400 || !strings.Contains(body, `"field":"basePath"`) {
 		t.Fatalf("继承图像编辑模式不应绕过免费协议校验，实际 %d %s", code, body)
@@ -351,7 +351,7 @@ func TestAgnesGuardAdoptsOrphanedModelsOnResave(t *testing.T) {
 	}); code != 200 {
 		t.Fatalf("孤儿行应被接管，返回 %d %s", code, body)
 	}
-	for _, id := range []string{agnesTextModelID, agnesImageModelID, agnesVideoModelID} {
+	for _, id := range []string{agnesTextModelID, agnesImage25, agnesVideoModelID} {
 		m, err := e.models.GetByModelID("agnes-international-" + id)
 		if err != nil {
 			t.Fatalf("免费模型 %s 应存在且绑定新连接: %v", id, err)

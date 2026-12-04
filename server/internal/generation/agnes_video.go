@@ -30,12 +30,6 @@ func agnesTemplateStringLiteral(model *models.ModelConfig, key string) (string, 
 func normalizeAgnesVideoInputs(model *models.ModelConfig, inputs map[string]any) (map[string]any, error) {
 	cap := model.AgnesVideoCapabilities()
 	if cap == nil {
-		// 来源类型只供 Agnes 转换；其它协议仍得到与旧版相同的普通像素字符串。
-		if size, ok := inputs["size"].(canvasinputs.DerivedVideoSize); ok {
-			out := cloneInputs(inputs)
-			out["size"] = string(size)
-			return out, nil
-		}
 		return inputs, nil
 	}
 	bad := func(msg string) (map[string]any, error) { return nil, &InputLimitError{Msg: msg} }
@@ -98,8 +92,11 @@ func normalizeAgnesVideoInputs(model *models.ModelConfig, inputs map[string]any)
 		return bad(fmt.Sprintf("Agnes %s 模式参考素材总数不能超过 %d 个", mode, limits.TotalMax))
 	}
 
-	// 显式 size 优先。只有 CLI 的专用来源类型、resolution-only schema 与精确派生值
-	// 同时匹配，才回用旧 resolution 档位；入队前直接归一到普通官方档位字符串。
+	// 显式 size 优先。旧画布没有 size 字段、只有 resolution：BuildVideoInputs 派生的
+	// 像素串（size 键恒存在，值为 1280x720 这类普通字符串）与官方档位精确对应时
+	// 回用 resolution 档位，入队前归一到官方字符串。显式 size 走同一条兼容通道：
+	// 只要 size 是像素串、resolution 是合法档位且两者精确对应，就统一回档位——
+	// "1280x720" 不是 Agnes 官方值，留在请求里只会被上游拒绝。
 	size := inputs["size"]
 	if size == nil {
 		size = inputs["resolution"]
@@ -107,7 +104,7 @@ func normalizeAgnesVideoInputs(model *models.ModelConfig, inputs map[string]any)
 	if size == nil {
 		size = "720P"
 	}
-	if derivedSize, isDerived := size.(canvasinputs.DerivedVideoSize); isDerived {
+	if sizeText, isStr := size.(string); isStr {
 		var schema map[string]json.RawMessage
 		_ = json.Unmarshal(model.UISchema, &schema)
 		_, hasSize := schema["size"]
@@ -118,10 +115,12 @@ func normalizeAgnesVideoInputs(model *models.ModelConfig, inputs map[string]any)
 			ratio = "16:9"
 		}
 		derived := canvasinputs.CalculateResolution(ratio, resolution)
-		if hasSize || !hasResolution || !slices.Contains(cap.Sizes, resolution) || string(derivedSize) != derived.Str {
-			return bad("Agnes 视频 size 仅支持 " + strings.Join(cap.Sizes, "、"))
+		if !hasSize && hasResolution && resolution != "" && sizeText == derived.Str {
+			if !slices.Contains(cap.Sizes, resolution) {
+				return bad("Agnes 视频 size 仅支持 " + strings.Join(cap.Sizes, "、"))
+			}
+			size = resolution
 		}
-		size = resolution
 	}
 	sizeText, ok := size.(string)
 	if !ok || !slices.Contains(cap.Sizes, sizeText) {

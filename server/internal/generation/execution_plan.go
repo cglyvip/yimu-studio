@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/assets"
-	"github.com/qq788538-dotcom/tvmao-drama/server/internal/canvasinputs"
 
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
 )
@@ -62,12 +61,6 @@ func (s *Service) prepareExecution(ctx context.Context, userID int64, modelID st
 	inputs, err = normalizeAgnesVideoInputs(model, inputs)
 	if err != nil {
 		return nil, err
-	}
-	// DerivedVideoSize 是进程内来源类型；仅 Agnes 校验后会归一化为官方档位。
-	// 其它模板沿用既有普通字符串语义，不把来源类型传入插值器。
-	if size, ok := inputs["size"].(canvasinputs.DerivedVideoSize); ok {
-		inputs = cloneInputs(inputs)
-		inputs["size"] = string(size)
 	}
 	if err := validateInputLimits(model.InputLimits(), inputs); err != nil {
 		return nil, err

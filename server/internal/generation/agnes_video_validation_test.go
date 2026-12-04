@@ -43,8 +43,10 @@ func TestAgnesDerivedSizeIsCanonicalBeforeTaskSnapshot(t *testing.T) {
 		t.Fatalf("最终 Agnes size 应回到合法档位，got %s", plan.payload)
 	}
 
+	// 显式像素 size 不在官方档位白名单内：即使与 resolution 派生值同构，也不存在
+	// 对应档位以外的取值空间，统一按非法值拒绝（归一只针对 resolution-only 旧画布）。
 	_, err = svc.prepareExecution(context.Background(), 1, model.ModelID, map[string]any{
-		"mode": "text", "size": "1280x720", "resolution": "720P", "ratio": "16:9",
+		"mode": "text", "size": "1281x721", "resolution": "720P", "ratio": "16:9",
 	}, "", "", nil)
 	var limit *InputLimitError
 	if !errors.As(err, &limit) {

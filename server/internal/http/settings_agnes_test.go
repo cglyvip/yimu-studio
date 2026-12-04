@@ -100,8 +100,9 @@ func TestAgnesPresetCreatesFreeModelsOnce(t *testing.T) {
 			count++
 		}
 	}
-	if count != 3 {
-		t.Fatalf("免费模型应只有三行，实际 %d", count)
+	// 免费档共 5 个型号：1 文本 + 3 图像（2.0/2.1/2.5）+ 1 视频。
+	if count != 5 {
+		t.Fatalf("免费模型应只有五行，实际 %d", count)
 	}
 }
 
