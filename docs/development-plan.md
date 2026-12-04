@@ -1,7 +1,7 @@
 # 开放模型配置与桌面媒体改造计划
 
-更新时间：2026-12-03
-状态：进行中；本分支包含开放模型、服务器模式、图床和 Agnes 视频改造，尚未合并到 main。
+更新时间：2026-12-04
+状态：进行中；本分支包含开放模型、服务器模式、图床和 Agnes 视频/图像改造，尚未合并到 main。
 
 ## 目标
 
@@ -19,6 +19,10 @@
 - 新增服务器模式的会话/同源访问支持及开发验证入口。
 - 新增图床设置接口和设置页：严格限制 HTTPS `/api/1/upload`，API Key 只写不回显，空 Key 可保留已保存值，连接测试需要明确确认并上传固定小 PNG。
 - 图床发布器按 MIME 分流：图片优先 Chevereto，视频和音频回退对象存储；响应严格校验 Chevereto 的 `status_code: 200`、`success.code: 200` 和 HTTPS 图片 URL，禁止跨主机重定向。
+- Agnes 免费预设入口已恢复：`POST /api/v1/settings/connections/agnes` 路由补回（曾误删），模型中心的「配置 Agnes」抽屉接回国内/国际站 Key 池与免费试用确认状态。
+- Agnes 图像模型改用官方档位：服务端新增 `agnes_schema.go` 档位/比例元数据，历史默认协议读取时兼容补齐；前端 `resolveImageSize` 与服务端同契约，原生档位取 `dimensions` 精确像素。
+- 图床错误处理收口：脱敏后保留 `errors.Is/As` 错误链（取消/超时语义不丢），错误文案压平换行防日志伪造。
+- Agnes 视频三模式（`text`/`keyframe`/`reference`）后端权威校验与画布模式选择、不兼容媒体提示已落地。
 - README、中英文用户文档和教程已更新。
 
 ## 视频媒体约定
@@ -31,22 +35,21 @@
 
 ## 验证结果与已知阻碍
 
-- 已通过：`server/internal/imagehost` 图床单元测试；相关服务端 `go vet`；服务端整体 `go build ./...`；前端 `npx tsc --noEmit`；图床 API、图床设置卡片、协议预设和设置菜单测试。
-- 前端全量 `npx vitest run`：201 个测试文件中 199 个通过、2 个失败。失败是既有守护测试与设置菜单旧断言，已将菜单断言更新；仍需在最终 head 重跑全量测试。
-- `server/internal/http` 定向测试仍有既有 Agnes 旧路由测试因返回 405 失败；需要统一旧测试与当前连接写入路由后再报全绿。
+- 前端当前 head 全量通过：`npx tsc --noEmit`、`npx vitest run`（201 文件 1682 通过 8 跳过）、`npx vite build`。含 Agnes 连接入口、图像档位、视频模式相关新测试。
+- 服务端检查（gofmt / go vet / go test -race）本机缺 Go 1.26 未运行，按用户决定推分支交给 GitHub CI 验证；`fix/agnes-image-dimensions` 与本分支服务端改动已合并为本分支单个 commit 序列。
 - 本机无法构建 Windows Tauri 桌面包：缺少 Cargo/Rust、MSVC/Windows SDK、cargo-xwin 和 Windows Python 资源。可在具备这些工具的 CI/Windows 构建机运行 `pnpm install --frozen-lockfile`、`bash scripts/prebuild.sh x86_64-pc-windows-msvc` 和 `cargo tauri build --target x86_64-pc-windows-msvc --no-bundle`。
+- `scripts/lib/ratchet-browser-mode.test.mjs` 在本机 2 个子用例失败（launcher 进程行为），与本分支改动无关；其余脚本测试通过。CI Linux 环境结果待核。
 - 未进行任何真实图片/视频生成、图床真实上传或付费 API 请求；测试使用本地模拟 HTTP 服务和内存对象。
 
 ## 后续步骤
 
-1. 完成 Agnes 三模式的后端权威输入校验，并补齐画布节点的模式/首尾帧 UI 与不兼容媒体提示。
-2. 重跑服务端与前端全量检查，修正当前 head 上剩余的旧路由测试和守护断言。
-3. 在具备 Rust/Windows 构建环境的 CI 生成桌面包，验证图床配置和 Agnes 请求链路。
-4. 通过非作者、异模型族 verifier 审查当前 head；CI 全绿、分支与 main 同步后再合并。
+1. CI 全绿后，由非作者、异模型族 verifier 审查当前 head；分支与 main 同步后再合并。
+2. 桌面客户端（Tauri 打包）是否继续由用户最后决定；网页版功能已先行落地。
+3. 服务端全量 `go test -race ./...` 结果以 CI 为准，如有个别既有失败按日志分类处理。
 
 ## GitHub 检查点
 
-- 分支：`work/open-model-config`
+- 分支：`work/open-model-config`（最新 `fd8efae`，已推送）
 - 远端：`origin`（`https://github.com/cglyvip/yimu-studio.git`）
-- 本次提交应包含源码、测试和本计划；临时历史/恢复文件（`.session-history.txt`、`.summary-desktop.txt`、`.agnes-protocol-history.txt`、`.desktop-video-history.txt`、`.recover-media-context.txt`）不得提交。
+- 会话/恢复临时文件已加入 `.gitignore`，不得提交。
 - 详细通用流程：见 [project-workflow.md](project-workflow.md)
