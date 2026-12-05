@@ -2,10 +2,13 @@ package generation
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
+	"net/http"
 	"strings"
 
 	"github.com/qq788538-dotcom/tvmao-drama/server/internal/models"
+	"github.com/qq788538-dotcom/tvmao-drama/server/internal/upstream"
 )
 
 // 业务重试（v5 §4.2）：同一任务原地重试，一笔冻结贯穿始终。
@@ -24,6 +27,40 @@ func (e *upstreamTerminalError) Error() string { return e.msg }
 
 // defaultRetryIntervalSec 是 gen_control 未配置重试间隔时的兜底（与旧 canvas 层一致）。
 const defaultRetryIntervalSec = 30
+
+// queueFullRetryIntervalSec 是「上游队列满」的固定重试间隔。
+// 免费档视频队列是共享的，满了只能等；这个间隔要足够密以便尽快抢到空位，
+// 又不能太密把上游打疼，30 秒是实测可接受的值。
+const queueFullRetryIntervalSec = 30
+
+// queueFullRetryMaxAttempts 是队列满重试的硬上限（防御性，避免任务永远挂着）。
+// 30 秒 × 480 次 = 4 小时；正常情况几分钟内就能排上。
+const queueFullRetryMaxAttempts = 480
+
+// isQueueFullRejection 判断上游错误是否为「队列已满」这一类可无限重试的拒收。
+//
+// 与普通 503 的区别：队列满表示请求根本没被受理、没有任何上游副作用，
+// 反复重试绝对安全。用户对这类错误的期望是「一直排队直到成功」，而不是
+// 「失败，请手动重试」。文案同时匹配中英文（国内站返回中文）。
+func isQueueFullRejection(err error) bool {
+	if err == nil {
+		return false
+	}
+	var callErr *upstream.CallError
+	if !errors.As(err, &callErr) || callErr.StatusCode == 0 {
+		return false
+	}
+	if callErr.StatusCode != http.StatusServiceUnavailable && callErr.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	body := strings.ToLower(callErr.Body)
+	for _, marker := range []string{"video_queue_full", "queue is full", "队列已满"} {
+		if strings.Contains(body, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // retryModuleForSink 把 sink kind 映射到 gen_control.modules 的配置键。
 // 画布 → canvas；drama 系全部 → drama；无 sink/未知 → ""（不重试）。

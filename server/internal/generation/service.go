@@ -569,7 +569,17 @@ func (s *Service) callAndComplete(ctx context.Context, taskID, lease int64, mode
 	client := upstream.NewClient(upstream.ClientOptions{BaseURL: baseDomain, TempDir: s.tempDir()})
 	result, err := s.callUpstream(ctx, client, apiKey, model, payload, preparedImages)
 	if err != nil {
-		// 提交调用错误一律保守终败退款(权威拒绝无随机性重试无意义;
+		// 队列满：请求没被受理、无上游副作用，重排绝对安全。用户期望「一直排队直到成功」，
+		// 所以这里绕过 maxRetries，用固定间隔一直重试（有 4 小时防御上限）。
+		if isQueueFullRejection(err) {
+			if sink, sErr := s.repo.SinkForTask(taskID); sErr == nil && len(sink) > 0 {
+				if won, rErr := s.repo.MarkRetryPending(taskID, lease, queueFullRetryMaxAttempts, queueFullRetryIntervalSec, err.Error()); rErr == nil && won {
+					log.Printf("[gen-retry] task=%d 上游队列满，%ds 后重试（不计入常规重试次数）: %v", taskID, queueFullRetryIntervalSec, err)
+					return nil, err
+				}
+			}
+		}
+		// 其余提交调用错误一律保守终败退款(权威拒绝无随机性重试无意义;
 		// 不确定错误无 ID 且已标 called 只能退款)。失租时 CAS 落空,finish 静默不动钱。
 		_, _ = s.finishFailureTx(context.Background(), taskID, lease, err.Error(), note)
 		return nil, err
